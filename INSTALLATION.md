@@ -6,6 +6,7 @@ This guide covers all installation and configuration methods for different Agent
 
 ## Prerequisites
 
+- [Bun](https://bun.sh/) (required to build and run this fork locally)
 - [Node.js](https://nodejs.org/en/download)
 - [Figma Desktop](https://www.figma.com/downloads/)
 - Agentic Tool:
@@ -19,18 +20,42 @@ This guide covers all installation and configuration methods for different Agent
 
 ---
 
-## 1. Start the WebSocket Server (Required)
+## 1. Install and Start the WebSocket Server (Required)
 
-Navigate to the folder where you want to install the MCP and simply run:
+Clone this fork, install dependencies, and build:
 
 ```bash
-npx claude-talk-to-figma-mcp
+git clone https://github.com/selrahcnauj/ai-talk-to-figma-mcp.git
+cd ai-talk-to-figma-mcp
+bun install
+
+# Windows
+bun run build:win
+
+# macOS / Linux
+bun run build
 ```
 
-This single command will:
-1. Clone the repository.
-2. Install optimized dependencies (Bun).
-3. Start the socket server for you automatically.
+Then start the relay server on port `3055`:
+
+### Option A: Windows System Tray Launcher (Recommended on Windows)
+
+1. Generate the shortcut once from the repo root:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\launcher\create-shortcut.ps1
+   ```
+   *(Optional: pass `-OutputDir "$env:USERPROFILE\Desktop"` to place it on your Desktop.)*
+2. Double-click **`Talk to Figma Relay.lnk`** (or `launcher\launch-talk-to-figma.vbs`) to start the relay hidden with a system tray icon.
+
+See [launcher/README.md](launcher/README.md) for tray controls, status indicators, and log locations.
+
+### Option B: Terminal / Command Line
+
+```bash
+bun run socket
+# or in Bash / Git Bash:
+./launcher/run-talk-to-figma.sh
+```
 
 *Verify the server is running at: `http://localhost:3055/status`*
 
@@ -49,8 +74,8 @@ If you prefer Docker or need to run the WebSocket server in a team environment, 
 #### 1. Clone and build
 
 ```bash
-git clone https://github.com/arinspunk/claude-talk-to-figma-mcp.git
-cd claude-talk-to-figma-mcp
+git clone https://github.com/selrahcnauj/ai-talk-to-figma-mcp.git
+cd ai-talk-to-figma-mcp
 docker build -t figma-websocket .
 ```
 
@@ -90,6 +115,37 @@ Docker is especially useful for:
 ## 3. Configure your Agentic Tool
 
 Once the server is running, you need to tell your AI tool how to find the MCP tools.
+
+> **Using this fork's new tools?** The `npx` examples below install the upstream published package. To enable this fork's **Batch**, **Motion**, **Code & Spec**, and **Tool Profile** features, point your MCP client at your local build instead:
+>
+> ```json
+> {
+>   "mcpServers": {
+>     "ClaudeTalkToFigma": {
+>       "command": "bun",
+>       "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
+>     }
+>   }
+> }
+> ```
+
+### Tool Profiles (Optional — Reduce Schema Token Usage)
+
+You can control which tool groups are registered via environment variables in your MCP server config:
+
+```json
+"env": {
+  "FIGMA_MCP_PROFILE": "slim"
+}
+```
+
+| Profile | Included tool groups |
+|---------|----------------------|
+| `full` *(default)* | All 13 groups (`document`, `batch`, `creation`, `modification`, `text`, `component`, `image`, `svg`, `variable`, `figjam`, `style`, `motion`, `code-spec`) |
+| `design` | `document`, `batch`, `component`, `variable`, `style`, `image`, `svg` |
+| `slim` | `document`, `batch`, `variable`, `style` *(smallest schema footprint — `batch_execute` can still invoke all plugin commands in `code.js`)* |
+
+To pick an exact custom set, set `FIGMA_MCP_TOOL_GROUPS` to a comma-separated list of group names (e.g., `"document,batch,motion,code-spec"`). When set, `FIGMA_MCP_TOOL_GROUPS` overrides `FIGMA_MCP_PROFILE`.
 
 ### Claude Desktop
 

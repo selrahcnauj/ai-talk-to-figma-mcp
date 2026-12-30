@@ -2,7 +2,9 @@
 
 📖 [**Commands**](COMMANDS.md) | 🚀 [**Installation**](INSTALLATION.md) | 🛠️ [**Contributing**](CONTRIBUTING.md) | 🆘 [**Troubleshooting**](TROUBLESHOOTING.md) | 📜 [**Changelog**](CHANGELOG.md)
 
-Complete reference of the tools Claude can use to interact with Figma.
+Complete reference of the tools AI agents can use to interact with Figma.
+
+> **Tool profiles:** All 13 groups are registered by default (`FIGMA_MCP_PROFILE=full`). You can restrict the loaded groups with `FIGMA_MCP_PROFILE` (`full`, `design`, `slim`) or `FIGMA_MCP_TOOL_GROUPS` (comma-separated list) — see [Tool Profiles](INSTALLATION.md#tool-profiles-optional--reduce-schema-token-usage). Even in `slim` mode, `batch_execute` can invoke any plugin command.
 
 ## Document and page tools
 
@@ -107,6 +109,51 @@ Complete reference of the tools Claude can use to interact with Figma.
 | `create_shape_with_text` | Create labeled shape | Flowchart nodes, process boxes, decision diamonds |
 | `create_connector` | Draw connector arrow | Link stickies or shapes with flow arrows |
 | `create_section` | Create section region | Group and organise content areas on the board |
+
+## Batch & performance tools
+
+Collapse multi-step Figma mutations into single WebSocket + plugin round-trips:
+
+| Command | Purpose | Usage example |
+|---------|---------|---------------|
+| `batch_execute` | Sequential command pipeline (1–200 steps) | Chain commands with `"$ref:<idOrIndex>.<field>"` and optional rollback |
+| `batch_create_tree` | Declarative nested UI tree creation | Build a full screen/card hierarchy in one call and return `{ ref -> nodeId }` |
+| `batch_modify_nodes` | Bulk property updates | Update position, size, fill/stroke, radius, opacity, auto-layout, or text across nodes |
+| `batch_delete_nodes` | Bulk node deletion | Delete up to 500 nodes in a single round-trip |
+| `batch_clone_and_place` | Bulk clone with overrides | Clone a node/component N times with position, size, variant, and text overrides |
+
+## Motion & animation tools
+
+| Command | Purpose | Usage example |
+|---------|---------|---------------|
+| `get_motion_styles` | List animation styles | Retrieve built-in and local custom styles plus playhead position |
+| `apply_animation_style` | Apply Motion style | Apply a built-in or custom style to nodes with duration/offset |
+| `remove_animation_style` | Remove Motion style | Remove one or all applied animation styles from a node |
+| `create_custom_motion_style` | Create custom style | Define a reusable local custom animation style |
+| `update_custom_motion_style` | Update custom style | Rename, reorder, or add/remove entries in a custom style |
+| `apply_keyframe_track` | Apply keyframe track | Animate position, scale, rotation, opacity, size, radius, spacing, paint, or effects |
+| `remove_keyframe_track` | Remove keyframe track | Remove a track for a field or pass `field="ALL"` |
+| `set_timeline_duration` | Set timeline duration | Update the duration (in seconds) of a node's Motion timeline |
+| `calculate_spring_curve` | Convert spring physics | Convert `mass`/`stiffness`/`damping` to normalized `CUSTOM_SPRING` bounce |
+| `apply_spring_animation` | Apply spring animation | Animate node properties with physical or normalized spring bounce |
+| `stagger_children_animation` | Stagger child animations | Choreograph staggered motion styles or keyframe tracks across children |
+| `get_node_animations` | Inspect node animations | Read timelines, styles, keyframe tracks, and optional CSS/Motion dev specs |
+| `clear_node_animations` | Clear animations | Remove all styles and keyframe tracks from a node (optionally recursive) |
+
+## Code & spec tools
+
+| Command | Purpose | Usage example |
+|---------|---------|---------------|
+| `create_node_from_jsx` | JSX → Figma layers | Create native layers from `<AutoLayout>`, `<Frame>`, `<Text>`, etc. or JSON-JSX AST |
+| `extract_node_to_code` | Figma → Code | Export a node tree as React + Tailwind + Motion TSX, Figma JSX, and CSS |
+| `create_code_block` | Create code block | Add a syntax-highlighted `CODE_BLOCK` or styled Code Layer card on the canvas |
+| `update_code_block` | Update code block | Edit code content, language, or title on an existing code block card |
+| `get_node_css` | Extract computed CSS | Get `node.getCSSAsync()`, inferred auto-layout, and bound variables |
+| `manage_dev_resources` | Manage Dev Mode links | List, add, edit, or delete GitHub/Storybook/docs links on a node |
+| `set_markdown_spec` | Attach Markdown spec | Add `labelMarkdown`, pinned properties, category, description, and `devStatus` |
+| `get_node_specs` | Read node specs | Retrieve Markdown specs, pinned properties, categories, `devStatus`, and dev resources |
+| `manage_spec_categories` | Manage spec categories | List, create, update, or remove file-level annotation categories |
+| `generate_canvas_spec_card` | Generate spec card | Create a visual Spec Document Card beside a node and bind its Markdown annotations |
 
 ## Understanding coordinate systems
 

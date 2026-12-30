@@ -55,6 +55,7 @@ Generate production-ready code directly from designs:
 
 ### Requirements
 
+- [Bun](https://bun.sh/) (required to build and run this fork locally)
 - [Node.js](https://nodejs.org/en/download) installed
 - [Figma Desktop](https://www.figma.com/downloads/)
 - AI client:
@@ -67,17 +68,37 @@ Generate production-ready code directly from designs:
   - [Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev)
   - [Roo Code](https://marketplace.visualstudio.com/items?itemName=RooVeterinaryInc.roo-cline)
 
-### Step 1: Install and start the websocket
+### Step 1: Install and start the WebSocket relay
 
 *Enables the Agent to send commands to Figma.*
 
-Open your terminal, navigate to the folder where you want to install the tool, and run:
+Clone this fork, install dependencies, and build:
 
 ```bash
-npx claude-talk-to-figma-mcp
+git clone https://github.com/selrahcnauj/ai-talk-to-figma-mcp.git
+cd ai-talk-to-figma-mcp
+bun install
+
+# Windows
+bun run build:win
+
+# macOS / Linux
+bun run build
 ```
 
-> **💡 Tip**: This command is an "all-in-one" (clones, installs, and starts). In subsequent sessions, if you're already inside the project folder `your-project/claude-talk-to-figma-mcp`, you can simply run `bun run socket`.
+Then start the relay server on port `3055` using either option:
+
+- **Windows System Tray Launcher (recommended on Windows):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\launcher\create-shortcut.ps1
+  ```
+  Double-click `Talk to Figma Relay.lnk` (or `launcher\launch-talk-to-figma.vbs`) to run the relay hidden with a system tray icon. See [Relay Launcher Guide](launcher/README.md) for tray controls, logs, and Desktop shortcut options.
+- **Terminal (any OS):**
+  ```bash
+  bun run socket
+  # or in Bash / Git Bash:
+  ./launcher/run-talk-to-figma.sh
+  ```
 
 ### Step 2: Install the plugin in Figma
 
@@ -97,18 +118,23 @@ Download [claude-talk-to-figma-mcp.dxt](https://github.com/arinspunk/claude-talk
 
 1. Open **Cursor Settings → Tools & Integrations**
 2. Click **"New MCP Server"** to open the `mcp.json` file
-3. Add this configuration:
+3. Add this configuration (replace the path with your local clone):
   ```json
   {
     "mcpServers": {
       "ClaudeTalkToFigma": {
-        "command": "npx",
-        "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"]
+        "command": "bun",
+        "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"],
+        "env": {
+          "FIGMA_MCP_PROFILE": "full"
+        }
       }
     }
   }
   ```
 4. Save the file and restart Cursor
+
+> **💡 Tip**: Set `FIGMA_MCP_PROFILE` to `full` (all 13 tool groups), `design` (core design/component/variable/style/media groups), or `slim` (minimal schema footprint — `batch_execute` can still run any plugin command). See [Tool Profiles](INSTALLATION.md#tool-profiles-optional--reduce-schema-token-usage) for details.
 
 #### Other Agentic Tools
 
@@ -126,7 +152,7 @@ For other tools (Claude Code, Windsurf, VS Code + GitHub Copilot, Cline, Roo Cod
 
 To use the MCP again in day-to-day work, you don't need to repeat the entire process:
 
-1. **Start the socket**: In the terminal, enter the project folder `your-project/claude-talk-to-figma-mcp` and run `bun run socket` (or `npm run socket`).
+1. **Start the relay**: On Windows, double-click `Talk to Figma Relay.lnk` (or `launcher\launch-talk-to-figma.vbs`). On any OS, you can also run `bun run socket` (or `./launcher/run-talk-to-figma.sh`) inside the repo folder.
 2. **Open the plugin in Figma**: You'll find it in your recent plugins list.
 3. **Connect the AI**: Copy the channel ID and tell your agent: `Connect to Figma, channel {your-ID}`.
 
@@ -157,11 +183,24 @@ If you prefer Docker or need to run the WebSocket server in a team environment, 
 - Auto-layout, advanced typography
 - Local components and team library components
 
+**Batch & performance**
+- Multi-step command pipelines with `$ref` chaining and rollback (`batch_execute`)
+- Declarative nested UI tree creation (`batch_create_tree`), bulk updates, deletes, and cloning (`batch_modify_nodes`, `batch_delete_nodes`, `batch_clone_and_place`)
+
+**Figma Motion**
+- Built-in and custom animation styles, keyframe tracks, and timeline duration control
+- Physical-to-normalized spring physics and staggered child animations
+
+**Code & design specs**
+- Bidirectional JSX ↔ Figma creation and React + Tailwind + Motion / CSS extraction
+- Canvas code blocks, Markdown specs, Dev Mode resources, annotation categories, and visual spec cards
+
 See [complete command list](COMMANDS.md).
 
 ## 📚 Documentation
 
-- [Detailed installation](INSTALLATION.md) — Manual setup, Cursor, Windsurf and other IDEs
+- [Detailed installation](INSTALLATION.md) — Manual setup, tool profiles, Cursor, Windsurf and other IDEs
+- [Relay Launcher](launcher/README.md) — Windows system tray launcher, shortcut generator, and Bash script
 - [Available commands](COMMANDS.md) — Complete tool reference
 - [Troubleshooting](TROUBLESHOOTING.md) — Common errors and how to fix them
 - [Contributing](CONTRIBUTING.md) — Architecture, testing, contribution guide
@@ -187,6 +226,6 @@ If you want to know about all project contributions, you can visit the ["Contrib
 
 ### Need something specific?
 
-**[Propose new ones on GitHub Issues](https://github.com/arinspunk/claude-talk-to-figma-mcp/issues)**
+**[Propose new ones on GitHub Issues](https://github.com/selrahcnauj/ai-talk-to-figma-mcp/issues)**
 
 Your feedback and contributions keep the project alive. ❤️
