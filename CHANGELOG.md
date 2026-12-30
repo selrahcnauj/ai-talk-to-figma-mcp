@@ -10,17 +10,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0] - 2026-12-30
 
 ### Added
-- **Batch & Speed Tools**: Build full screens and bulk-edit, clone, or delete hundreds of layers in a single step (`batch_execute`, `batch_create_tree`, `batch_modify_nodes`, `batch_delete_nodes`, `batch_clone_and_place`), with rollback support if anything fails.
-- **Figma Motion & Animation Tools**: 13 new tools for built-in and custom animation styles, keyframe tracks, timeline duration, spring physics, and staggered animations across child layers.
-- **Code & Design Handoff Tools**: 10 new tools to convert JSX into native Figma layers, export designs as React/Tailwind/CSS, create canvas code blocks, manage Dev Mode links, and attach Markdown specs & visual spec cards.
-- **Configurable Tool Profiles**: Control loaded tool groups with `FIGMA_MCP_PROFILE` (`full`, `design`, `slim`) or `FIGMA_MCP_TOOL_GROUPS` to reduce context/token usage.
-- **Automatic Relay & Auto-Join**: The relay starts automatically whenever you use your AI (opening the System Tray monitor on Windows, running quietly with idle auto-shutdown on macOS/Linux) and connects automatically when one Figma file is open. Added `list_channels` to list and switch between multiple open Figma files by name.
-- **Live Status Dashboard**: Figma-style dashboard at `http://localhost:3055/status` showing open Figma files with live visual previews, connected AI assistants, live activity stats, Dark/Light mode, and one-click Stop Relay (minimal JSON available at `?format=json`).
-- **One-Command Setup CLI & Cross-Platform Launchers**: Interactive `bun run setup:mcp` installer for Claude Desktop, Cursor, Antigravity, Antigravity CLI, Windsurf, and VS Code, plus launcher scripts in `launcher/` for Windows, macOS, and Linux.
+- **Batch & Speed Tools (5 new tools)**: Build full screens and bulk-edit, clone, or delete hundreds of layers in a single call to cut round-trips and latency.
+  - `batch_execute` – Execute multiple plugin commands sequentially in one request, with rollback support if a step fails.
+  - `batch_create_tree` – Create nested frame/layout/component hierarchies in a single payload.
+  - `batch_modify_nodes` – Update properties across many nodes at once.
+  - `batch_delete_nodes` – Delete multiple nodes in a single step.
+  - `batch_clone_and_place` – Clone a node repeatedly and place copies across target positions/containers.
+- **Figma Motion & Animation Tools (13 new tools)**: Configure animations, custom styles, keyframes, timelines, spring physics, and staggered entrances directly from AI agents.
+  - `get_motion_styles` – List available built-in and custom motion styles.
+  - `apply_animation_style` / `remove_animation_style` – Apply or remove animation presets on nodes.
+  - `create_custom_motion_style` / `update_custom_motion_style` – Create and edit reusable custom motion styles.
+  - `apply_keyframe_track` / `remove_keyframe_track` – Add or remove keyframe animation tracks.
+  - `set_timeline_duration` – Adjust animation timeline durations.
+  - `calculate_spring_curve` / `apply_spring_animation` – Compute and apply natural spring physics curves.
+  - `stagger_children_animation` – Apply staggered entrance timing across child layers.
+  - `get_node_animations` / `clear_node_animations` – Inspect or clear animations on a node.
+- **Code & Design Handoff Tools (10 new tools)**: Bridge Figma designs, code, and engineering documentation right inside the canvas.
+  - `create_node_from_jsx` – Convert JSX directly into native editable Figma layers.
+  - `extract_node_to_code` – Export designs as React, Tailwind, and CSS code.
+  - `get_node_css` – Retrieve CSS properties for any node.
+  - `create_code_block` / `update_code_block` – Create and update formatted code blocks on the canvas.
+  - `manage_dev_resources` – Attach, list, and manage Dev Mode links on nodes.
+  - `set_markdown_spec` / `get_node_specs` / `manage_spec_categories` – Author, read, and organize Markdown design specifications.
+  - `generate_canvas_spec_card` – Generate visual specification cards beside designs.
+- **Configurable Tool Profiles**: Reduce schema/context token usage by choosing which tool groups are registered via environment variables:
+  - `FIGMA_MCP_PROFILE`: `full` *(default — all 13 groups)*, `design` *(7 core groups)*, or `slim` *(4 minimal groups; `batch_execute` can still invoke any plugin command)*.
+  - `FIGMA_MCP_TOOL_GROUPS`: Comma-separated custom list of groups (overrides `FIGMA_MCP_PROFILE`).
+- **Automatic Relay & Auto-Join**: Zero-terminal startup and seamless multi-file workflows.
+  - Relay auto-starts when your AI client connects (`FIGMA_MCP_AUTO_RELAY=true` by default): opens the System Tray monitor on Windows (`FIGMA_MCP_TRAY=true` default), or runs quietly in the background with idle auto-shutdown on macOS/Linux (`FIGMA_MCP_RELAY_IDLE_MS=300000` headless / `0` tray).
+  - Automatically connects when a single Figma file is open — no channel ID copy-paste required.
+  - Added `list_channels` so AI agents can list and switch between multiple open Figma files by name.
+- **Live Status Dashboard (`http://localhost:3055/status`)**: Figma UI3–styled browser dashboard for real-time relay visibility.
+  - Shows open Figma files with live visual previews, connected AI sessions, message/queue/uptime telemetry, Dark/Light mode toggle, and a one-click **Stop Relay** button.
+  - Keeps default `GET /status?format=json` minimal and serves extra UI metadata (thumbnail state, update info) only under `?ui=1`.
+- **Non-Intrusive GitHub Update Indicator & Version Display**:
+  - Periodically checks GitHub Releases (`releases/latest`) on startup and every 6 hours (disable with `FIGMA_MCP_CHECK_UPDATES=false`; ignores prereleases).
+  - Shows subtle update indicators and installed version (`v1.1.0`) across the Figma plugin (tiny blue dot + compact Settings button), browser dashboard (`↑ vX.Y.Z` pill + Server Inspector Version row), and Windows tray menu.
+- **One-Command Setup CLI & Cross-Platform Launchers**:
+  - Interactive `bun run setup:mcp` CLI auto-detecting and configuring Claude Desktop, Cursor, Antigravity, Antigravity CLI, Windsurf, and VS Code (with `.bak` backups, profile picker, Claude Code command, manifest path, and optional Windows tray shortcut).
+  - Portable launcher scripts in `launcher/` for Windows (`create-shortcut.ps1`, `launch-talk-to-figma.vbs`, `talk-to-figma-tray.ps1`), macOS (`Talk to Figma Relay.command`, `relay.sh`), and Linux (`create-linux-shortcut.sh`, `relay.sh`).
+- **Cross-Platform `.dxt` Packaging**:
+  - Added cross-platform `sync-version`, `pack`, and `build:dxt` scripts in `package.json` using `@anthropic-ai/dxt` directly to generate `ai-talk-to-figma-mcp.dxt`.
+  - Updated `.github/workflows/build-dxt.yml` with `workflow_dispatch` and automatic release upload of `ai-talk-to-figma-mcp.dxt`.
 
 ### Changed
-- **Redesigned Plugin UI (`AI Talk to Figma`)**: Compact Figma UI3–style inspector panel with a clickable Live status pill, token usage view, and inline Settings (port, Auto/Light/Dark theme, Open Dashboard, and Stop Relay).
-- **Clean Channel Switching**: Automatically removes stale/ghost channels when switching files or regenerating a channel ID.
+- **Redesigned Figma Plugin UI (`AI Talk to Figma`)**:
+  - Compact Figma UI3–style inspector panel with updated rounded 4-point AI star badge (matching the dashboard header).
+  - Clickable **`● Live`** status pill to open the browser dashboard, inline **MCP Token Usage** view (per-command and per-agent breakdown with drill-down), and inline **Settings** (port, `Auto | Light | Dark` theme, Open Dashboard, Stop Relay, installed version, and update link).
+  - Collapsed single-bar mode now displays connected AI agent icon badge(s) alongside the status pill and mini channel chip.
+- **Improved Windows System Tray Menu**:
+  - Split Status and Version into separate rows (`Live on :3055 · ...` and `Version v1.1.0`).
+  - Added anti-aliased colored status dot bitmaps (`#14AE5C` live, `#F2994A` starting, `#F24822` stopped) with bold, clickable status row opening the dashboard.
+- **Renamed Plugin Directory**: Renamed `src/claude_mcp_plugin` to `src/figma_plugin` and updated all active scripts, package config, and documentation references.
+
+### Fixed
+- **Stale / Ghost Channels**: Automatically cleans up old channels when switching files or regenerating a channel ID in Figma.
+- **Windows Tray Agent Label Truncation**: Fixed single unique agent name being indexed as its first character (e.g. `"A"` instead of `"Antigravity CLI"`).
+- **Fork Links & Local Config Snippets**: Replaced remaining upstream `arinspunk` links and `npx` snippets across `INSTALLATION.md`, `readme.md`, `TROUBLESHOOTING.md`, `CONTRIBUTING.md`, `manifest.json`, and `package.json` with `selrahcnauj/ai-talk-to-figma-mcp` URLs, `ai-talk-to-figma-mcp.dxt`, and local `bun run` paths.
+
+### Documentation
+- Added **AI Talk to Figma MCP vs. Figma Official MCP** comparison table, advantages, and scenario guide in `readme.md`.
+- Added live status dashboard screenshot (`images/relay-status-dashboard.jpg`) to guides.
+- Refined user-facing documentation with clearer, benefit-focused wording and explicit credits to [arinspunk/claude-talk-to-figma-mcp](https://github.com/arinspunk/claude-talk-to-figma-mcp) and [sonnylazuardi/cursor-talk-to-figma-mcp](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp).
 
 ## [1.0.0] - 2026-04-18
 
