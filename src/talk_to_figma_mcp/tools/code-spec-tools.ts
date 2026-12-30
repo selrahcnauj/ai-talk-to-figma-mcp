@@ -66,18 +66,23 @@ export const SPEC_ANNOTATION_PROPERTIES = [
 ] as const;
 
 /**
- * Supported colors for Figma Annotation / Spec Categories
+ * Supported colors for Figma Annotation / Spec Categories (Figma API expects lowercase)
  */
 export const SPEC_CATEGORY_COLORS = [
-  "YELLOW",
-  "ORANGE",
-  "RED",
-  "PINK",
-  "VIOLET",
-  "BLUE",
-  "TEAL",
-  "GREEN",
+  "yellow",
+  "orange",
+  "red",
+  "pink",
+  "violet",
+  "blue",
+  "teal",
+  "green",
 ] as const;
+
+const SpecCategoryColorSchema = z
+  .string()
+  .transform((s) => s.toLowerCase())
+  .pipe(z.enum(SPEC_CATEGORY_COLORS));
 
 /**
  * Register Figma Code, JSX, and Spec tools to the MCP server.
@@ -352,11 +357,10 @@ export function registerCodeSpecTools(server: McpServer): void {
         .string()
         .optional()
         .describe("Optional category name (e.g., 'Interaction', 'Accessibility', 'API Contract'). Auto-creates or matches existing category if categoryId is omitted."),
-      categoryColor: z
-        .enum(SPEC_CATEGORY_COLORS)
+      categoryColor: SpecCategoryColorSchema
         .optional()
-        .default("BLUE")
-        .describe("Color if creating a new category by categoryName (default: 'BLUE')"),
+        .default("blue")
+        .describe("Color if creating a new category by categoryName (default: 'blue', case-insensitive)"),
       appendAnnotation: coerceBoolean
         .optional()
         .default(false)
@@ -445,11 +449,10 @@ export function registerCodeSpecTools(server: McpServer): void {
         .string()
         .optional()
         .describe("Category label name (required for CREATE, optional for UPDATE)"),
-      color: z
-        .enum(SPEC_CATEGORY_COLORS)
+      color: SpecCategoryColorSchema
         .optional()
-        .default("BLUE")
-        .describe("Category color ('YELLOW', 'ORANGE', 'RED', 'PINK', 'VIOLET', 'BLUE', 'TEAL', 'GREEN')"),
+        .default("blue")
+        .describe("Category color ('yellow', 'orange', 'red', 'pink', 'violet', 'blue', 'teal', 'green'; case-insensitive)"),
     },
     async (params) => {
       try {

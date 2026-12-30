@@ -71,7 +71,8 @@ Complete reference of the tools AI agents can use to interact with Figma.
 | `delete_node` | Delete elements | Clean up designs |
 | `set_corner_radius` | Rounded corners | Modern UI styles |
 | `set_auto_layout` | Flexbox-like layout | Component spacing |
-| `set_effects` | Shadows/blurs | Visual finishing |
+| `set_effects` | Visual effects | Shadows, blurs (normal & progressive), glass, noise, texture & shaders |
+| `list_available_shaders` | Discover shaders | List local/library/owned shaders and inspect their properties |
 | `set_effect_style_id` | Apply effect styles | Consistent shadows |
 
 ## Text tools
@@ -130,7 +131,7 @@ Collapse multi-step Figma mutations into single WebSocket + plugin round-trips:
 | Command | Purpose | Usage example |
 |---------|---------|---------------|
 | `get_motion_styles` | List animation styles | Retrieve built-in and local custom styles plus playhead position |
-| `apply_animation_style` | Apply Motion style | Apply a built-in or custom style to nodes with duration/offset |
+| `apply_animation_style` | Apply Motion style | Apply a built-in or custom style to nodes with duration, offset, and style options (`props`) |
 | `remove_animation_style` | Remove Motion style | Remove one or all applied animation styles from a node |
 | `create_custom_motion_style` | Create custom style | Define a reusable local custom animation style |
 | `update_custom_motion_style` | Update custom style | Rename, reorder, or add/remove entries in a custom style |
