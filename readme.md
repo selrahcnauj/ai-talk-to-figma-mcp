@@ -197,7 +197,7 @@ If you prefer Docker or need to run the WebSocket server in a team environment, 
 - Clone, group, organize elements
 
 **Modification**
-- Colors, borders, corners, shadows
+- Colors, borders, corners, shadows, blurs, glass, noise, texture & shaders
 - Auto-layout, advanced typography
 - Local components and team library components
 

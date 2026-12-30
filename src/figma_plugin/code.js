@@ -360,6 +360,8 @@ async function handleCommand(command, params) {
       return await getRemoteComponents(params);
     case "set_effects":
       return await setEffects(params);
+    case "list_available_shaders":
+      return await listAvailableShaders(params);
     case "set_effect_style_id":
       return await setEffectStyleId(params);
     case "set_text_style_id":
@@ -3271,6 +3273,213 @@ async function getRemoteComponents() {
   }
 }
 
+// List Available Shaders Tool
+async function listAvailableShaders(params) {
+  const { type, importIds, importAll = false } = params || {};
+  if (typeof figma === "undefined" || typeof figma.listAvailableShaders !== "function") {
+    throw new Error(
+      "Shader API (figma.listAvailableShaders) is not available in this Figma client or workspace."
+    );
+  }
+
+  let shaders = (await figma.listAvailableShaders()) || [];
+  if (type === "effect" || type === "fill") {
+    shaders = shaders.filter((s) => s.type === type);
+  }
+
+  const importSet = new Set(Array.isArray(importIds) ? importIds : []);
+  const results = [];
+  for (const s of shaders) {
+    let current = s;
+    if (
+      (importAll || importSet.has(s.id)) &&
+      !s.imported &&
+      typeof figma.importShaderById === "function"
+    ) {
+      current = await figma.importShaderById(s.id);
+    }
+    results.push({
+      id: current.id,
+      name: current.name,
+      type: current.type,
+      imported: Boolean(current.imported),
+      propertyDefinitions: current.propertyDefinitions || null,
+    });
+  }
+
+  return {
+    count: results.length,
+    shaders: results,
+  };
+}
+
+// Shared Effect Normalizer (DROP_SHADOW, INNER_SHADOW, LAYER_BLUR, BACKGROUND_BLUR, GLASS, NOISE, TEXTURE, SHADER)
+async function normalizeEffects(effects) {
+  const validEffects = [];
+  for (const effect of effects || []) {
+    if (!effect || !effect.type) {
+      throw new Error("Each effect must have a type property");
+    }
+
+    const visible = effect.visible !== undefined ? effect.visible : true;
+
+    switch (effect.type) {
+      case "DROP_SHADOW":
+      case "INNER_SHADOW": {
+        const shadowObj = {
+          type: effect.type,
+          color: effect.color
+            ? {
+                r: Number(effect.color.r ?? 0),
+                g: Number(effect.color.g ?? 0),
+                b: Number(effect.color.b ?? 0),
+                a: effect.color.a !== undefined ? Number(effect.color.a) : 0.5,
+              }
+            : { r: 0, g: 0, b: 0, a: 0.5 },
+          offset: effect.offset
+            ? { x: Number(effect.offset.x ?? 0), y: Number(effect.offset.y ?? 0) }
+            : { x: 0, y: 0 },
+          radius: effect.radius !== undefined ? Number(effect.radius) : 5,
+          spread: effect.spread !== undefined ? Number(effect.spread) : 0,
+          visible,
+          blendMode: effect.blendMode || "NORMAL",
+        };
+        if (effect.type === "DROP_SHADOW" && effect.showShadowBehindNode !== undefined) {
+          shadowObj.showShadowBehindNode = Boolean(effect.showShadowBehindNode);
+        }
+        validEffects.push(shadowObj);
+        break;
+      }
+      case "LAYER_BLUR":
+      case "BACKGROUND_BLUR": {
+        const blurObj = {
+          type: effect.type,
+          radius: effect.radius !== undefined ? Number(effect.radius) : 5,
+          visible,
+        };
+        if (effect.blurType) blurObj.blurType = effect.blurType;
+        if (effect.blurType === "PROGRESSIVE") {
+          if (effect.startRadius !== undefined) blurObj.startRadius = Number(effect.startRadius);
+          if (effect.startOffset) blurObj.startOffset = effect.startOffset;
+          if (effect.endOffset) blurObj.endOffset = effect.endOffset;
+        }
+        validEffects.push(blurObj);
+        break;
+      }
+      case "GLASS": {
+        validEffects.push({
+          type: "GLASS",
+          visible,
+          lightIntensity: effect.lightIntensity !== undefined ? Number(effect.lightIntensity) : 0.5,
+          lightAngle: effect.lightAngle !== undefined ? Number(effect.lightAngle) : 45,
+          refraction: effect.refraction !== undefined ? Number(effect.refraction) : 0.5,
+          depth: effect.depth !== undefined ? Number(effect.depth) : 10,
+          dispersion: effect.dispersion !== undefined ? Number(effect.dispersion) : 0.2,
+          radius: effect.radius !== undefined ? Number(effect.radius) : 10,
+        });
+        break;
+      }
+      case "NOISE": {
+        const noiseType = (effect.noiseType || "MONOTONE").toUpperCase();
+        const noiseSizeVector = effect.noiseSizeVector
+          ? { x: Number(effect.noiseSizeVector.x), y: Number(effect.noiseSizeVector.y) }
+          : undefined;
+        const noiseSize = noiseSizeVector
+          ? noiseSizeVector.x
+          : effect.noiseSize !== undefined
+          ? Number(effect.noiseSize)
+          : 10;
+        const noiseObj = {
+          type: "NOISE",
+          noiseType,
+          visible,
+          color: effect.color
+            ? {
+                r: Number(effect.color.r ?? 0),
+                g: Number(effect.color.g ?? 0),
+                b: Number(effect.color.b ?? 0),
+                a: effect.color.a !== undefined ? Number(effect.color.a) : 0.25,
+              }
+            : { r: 0, g: 0, b: 0, a: 0.25 },
+          blendMode: effect.blendMode || "NORMAL",
+          noiseSize,
+          density: effect.density !== undefined ? Number(effect.density) : 0.5,
+        };
+        if (noiseSizeVector) noiseObj.noiseSizeVector = noiseSizeVector;
+        if (noiseType === "DUOTONE") {
+          noiseObj.secondaryColor = effect.secondaryColor
+            ? {
+                r: Number(effect.secondaryColor.r ?? 1),
+                g: Number(effect.secondaryColor.g ?? 1),
+                b: Number(effect.secondaryColor.b ?? 1),
+                a: effect.secondaryColor.a !== undefined ? Number(effect.secondaryColor.a) : 0.25,
+              }
+            : { r: 1, g: 1, b: 1, a: 0.25 };
+        }
+        if (noiseType === "MULTITONE") {
+          noiseObj.opacity = effect.opacity !== undefined ? Number(effect.opacity) : 0.5;
+        }
+        validEffects.push(noiseObj);
+        break;
+      }
+      case "TEXTURE": {
+        const noiseSizeVector = effect.noiseSizeVector
+          ? { x: Number(effect.noiseSizeVector.x), y: Number(effect.noiseSizeVector.y) }
+          : undefined;
+        const noiseSize = noiseSizeVector
+          ? noiseSizeVector.x
+          : effect.noiseSize !== undefined
+          ? Number(effect.noiseSize)
+          : 10;
+        const texObj = {
+          type: "TEXTURE",
+          visible,
+          noiseSize,
+          radius: effect.radius !== undefined ? Number(effect.radius) : 4,
+          clipToShape: effect.clipToShape !== undefined ? Boolean(effect.clipToShape) : true,
+        };
+        if (noiseSizeVector) texObj.noiseSizeVector = noiseSizeVector;
+        validEffects.push(texObj);
+        break;
+      }
+      case "SHADER": {
+        if (!effect.id) {
+          throw new Error("SHADER effect requires an id (use list_available_shaders to find shader IDs)");
+        }
+        let importedShader = null;
+        if (typeof figma !== "undefined" && typeof figma.importShaderById === "function") {
+          importedShader = await figma.importShaderById(effect.id);
+        }
+        const shaderObj = {
+          type: "SHADER",
+          visible,
+          id: effect.id,
+        };
+        if (effect.properties && typeof effect.properties === "object") {
+          const defs = (importedShader && importedShader.propertyDefinitions) || {};
+          const nameToId = {};
+          for (const [defId, def] of Object.entries(defs)) {
+            if (def && def.name) {
+              nameToId[String(def.name).toLowerCase()] = defId;
+            }
+          }
+          const resolvedProps = {};
+          for (const [key, val] of Object.entries(effect.properties)) {
+            const targetId = defs[key] ? key : nameToId[key.toLowerCase()] || key;
+            resolvedProps[targetId] = val;
+          }
+          shaderObj.properties = resolvedProps;
+        }
+        validEffects.push(shaderObj);
+        break;
+      }
+      default:
+        throw new Error(`Unsupported effect type: ${effect.type}`);
+    }
+  }
+  return validEffects;
+}
+
 // Set Effects Tool
 async function setEffects(params) {
   const { nodeId, effects } = params || {};
@@ -3293,39 +3502,7 @@ async function setEffects(params) {
   }
 
   try {
-    // Convert incoming effects to valid Figma effects
-    const validEffects = effects.map(effect => {
-      // Ensure all effects have the required properties
-      if (!effect.type) {
-        throw new Error("Each effect must have a type property");
-      }
-
-      // Create a clean effect object based on type
-      switch (effect.type) {
-        case "DROP_SHADOW":
-        case "INNER_SHADOW":
-          return {
-            type: effect.type,
-            color: effect.color || { r: 0, g: 0, b: 0, a: 0.5 },
-            offset: effect.offset || { x: 0, y: 0 },
-            radius: effect.radius || 5,
-            spread: effect.spread || 0,
-            visible: effect.visible !== undefined ? effect.visible : true,
-            blendMode: effect.blendMode || "NORMAL"
-          };
-        case "LAYER_BLUR":
-        case "BACKGROUND_BLUR":
-          return {
-            type: effect.type,
-            radius: effect.radius || 5,
-            visible: effect.visible !== undefined ? effect.visible : true
-          };
-        default:
-          throw new Error(`Unsupported effect type: ${effect.type}`);
-      }
-    });
-
-    // Apply the effects to the node
+    const validEffects = await normalizeEffects(effects);
     node.effects = validEffects;
 
     return {
@@ -3375,7 +3552,7 @@ async function setEffectStyleId(params) {
       // Try to validate the effect style exists before applying
       console.log(`Fetching effect styles to validate style ID: ${effectStyleId}`);
       const effectStyles = await figma.getLocalEffectStylesAsync();
-      const foundStyle = effectStyles.find(style => style.id === effectStyleId);
+      const foundStyle = effectStyles.find(style => style.id === effectStyleId || style.key === effectStyleId);
 
       if (!foundStyle) {
         throw new Error(`Effect style not found with ID: ${effectStyleId}. Available styles: ${effectStyles.length}`);
@@ -3383,8 +3560,13 @@ async function setEffectStyleId(params) {
 
       console.log(`Effect style found, applying to node...`);
 
-      // Apply the effect style to the node
-      node.effectStyleId = effectStyleId;
+      // Apply the effect style to the node (dynamic-page safe async setter)
+      const actualStyleId = foundStyle.id;
+      if (typeof node.setEffectStyleIdAsync === "function") {
+        await node.setEffectStyleIdAsync(actualStyleId);
+      } else {
+        node.effectStyleId = actualStyleId;
+      }
 
       return {
         id: node.id,
@@ -6877,18 +7059,7 @@ async function createEffectStyle(params) {
 
   const style = figma.createEffectStyle();
   style.name = name;
-
-  style.effects = (effects || []).map((effect) => ({
-    type: effect.type,
-    radius: effect.radius || 0,
-    visible: effect.visible !== false,
-    color: effect.color
-      ? { r: effect.color.r, g: effect.color.g, b: effect.color.b, a: effect.color.a !== undefined ? effect.color.a : 1 }
-      : { r: 0, g: 0, b: 0, a: 0.25 },
-    offset: effect.offset ? { x: effect.offset.x, y: effect.offset.y } : { x: 0, y: 0 },
-    spread: effect.spread || 0,
-    blendMode: effect.blendMode || "NORMAL",
-  }));
+  style.effects = await normalizeEffects(effects || []);
 
   return {
     id: style.id,
@@ -7216,15 +7387,41 @@ function normalizeKeyframeField(field) {
     if (trimmed.toUpperCase() === "ALL") {
       return "ALL";
     }
-    // Check if slash-delimited e.g. "PAINT/0/OPACITY" or "EFFECT/1/RADIUS"
     if (trimmed.includes("/")) {
       const parts = trimmed.split("/");
       const category = parts[0].toUpperCase();
-      if ((category === "PAINT" || category === "EFFECT") && parts.length >= 3) {
+      const idx = parseInt(parts[1], 10) || 0;
+      const third = parts[2];
+      if (category === "FILLS" || category === "STROKES" || category === "PAINT") {
+        const collection = category === "STROKES" ? "strokes" : "fills";
+        if (third && third.toLowerCase().startsWith("prop:")) {
+          return {
+            type: "INDEXED_ITEM",
+            collection,
+            index: idx,
+            propertyId: third.slice(5),
+          };
+        }
         return {
-          type: category,
-          index: parseInt(parts[1], 10) || 0,
-          name: parts[2].toUpperCase(),
+          type: "INDEXED_ITEM",
+          collection,
+          index: idx,
+        };
+      }
+      if ((category === "EFFECT" || category === "EFFECTS") && third) {
+        if (third.toLowerCase().startsWith("prop:")) {
+          return {
+            type: "INDEXED_ITEM",
+            collection: "effects",
+            index: idx,
+            propertyId: third.slice(5),
+          };
+        }
+        return {
+          type: "INDEXED_ITEM",
+          collection: "effects",
+          index: idx,
+          field: third.toUpperCase(),
         };
       }
     }
@@ -7233,16 +7430,49 @@ function normalizeKeyframeField(field) {
       name: trimmed.toUpperCase(),
     };
   }
-  if (typeof field === "object" && field.name) {
-    const type = (field.type || "PROPERTY").toUpperCase();
-    const normalized = {
-      type,
-      name: String(field.name).toUpperCase(),
-    };
-    if (type === "PAINT" || type === "EFFECT") {
-      normalized.index = typeof field.index === "number" ? field.index : 0;
+  if (typeof field === "object") {
+    const type = String(field.type || "PROPERTY").toUpperCase();
+    if (type === "INDEXED_ITEM") {
+      const out = {
+        type: "INDEXED_ITEM",
+        collection: String(field.collection || "effects").toLowerCase(),
+        index: typeof field.index === "number" ? field.index : 0,
+      };
+      if (field.propertyId) {
+        out.propertyId = String(field.propertyId);
+      } else if (field.field) {
+        out.field = String(field.field).toUpperCase();
+      }
+      return out;
     }
-    return normalized;
+    if (type === "PAINT" || type === "FILLS" || type === "STROKES") {
+      const out = {
+        type: "INDEXED_ITEM",
+        collection: type === "STROKES" ? "strokes" : "fills",
+        index: typeof field.index === "number" ? field.index : 0,
+      };
+      if (field.propertyId) out.propertyId = String(field.propertyId);
+      return out;
+    }
+    if (type === "EFFECT" || type === "EFFECTS") {
+      const out = {
+        type: "INDEXED_ITEM",
+        collection: "effects",
+        index: typeof field.index === "number" ? field.index : 0,
+      };
+      if (field.propertyId) {
+        out.propertyId = String(field.propertyId);
+      } else if (field.name || field.field) {
+        out.field = String(field.field || field.name).toUpperCase();
+      }
+      return out;
+    }
+    if (field.name) {
+      return {
+        type: "PROPERTY",
+        name: String(field.name).toUpperCase(),
+      };
+    }
   }
   throw new Error(`Invalid KeyframeField format: ${JSON.stringify(field)}`);
 }
@@ -7250,9 +7480,10 @@ function normalizeKeyframeField(field) {
 /**
  * Normalize a keyframe value into Figma's typed KeyframeValue format:
  *  - number -> { type: "FLOAT", value: number }
- *  - boolean -> { type: "BOOLEAN", value: boolean }
+ *  - boolean -> { type: "BOOL", value: boolean }
+ *  - string -> { type: "TEXT_DATA", value: string }
  *  - { r, g, b, a? } -> { type: "COLOR", value: { r, g, b, a } }
- *  - { type: "FLOAT" | "COLOR" | "BOOLEAN", value } -> passed through
+ *  - { type: "FLOAT" | "COLOR" | "BOOL" | "TEXT_DATA" | "VECTOR" | "CIRCLE" | "LINE" | "CIRCLE_POINT" | "COLOR_POINT", value } -> passed through (mapping "BOOLEAN" -> "BOOL")
  */
 function normalizeKeyframeValue(val) {
   if (val === undefined || val === null) {
@@ -7262,12 +7493,16 @@ function normalizeKeyframeValue(val) {
     return { type: "FLOAT", value: val };
   }
   if (typeof val === "boolean") {
-    return { type: "BOOLEAN", value: val };
+    return { type: "BOOL", value: val };
+  }
+  if (typeof val === "string") {
+    return { type: "TEXT_DATA", value: val };
   }
   if (typeof val === "object") {
     if (typeof val.type === "string" && "value" in val) {
+      const upper = val.type.toUpperCase();
       return {
-        type: val.type.toUpperCase(),
+        type: upper === "BOOLEAN" ? "BOOL" : upper,
         value: val.value,
       };
     }
@@ -7432,6 +7667,7 @@ async function applyAnimationStyle(params) {
     duration,
     timelineOffset,
     easing,
+    props,
     autoExtendTimeline = true,
   } = params || {};
 
@@ -7455,15 +7691,26 @@ async function applyAnimationStyle(params) {
     }
   }
 
-  const config = { type: resolvedType };
-  if (duration !== undefined && duration !== null) {
-    config.duration = Number(duration);
-  }
-  if (timelineOffset !== undefined && timelineOffset !== null) {
-    config.timelineOffset = Number(timelineOffset);
-  }
-  if (easing !== undefined && easing !== null) {
-    config.easing = normalizeKeyframeEasing(easing);
+  let config;
+  if (resolvedType === "CUSTOM") {
+    config = { type: "CUSTOM" };
+    if (timelineOffset !== undefined && timelineOffset !== null) {
+      config.timelineOffset = Number(timelineOffset);
+    }
+  } else {
+    config = { type: "FIGMA" };
+    if (duration !== undefined && duration !== null) {
+      config.duration = Number(duration);
+    }
+    if (timelineOffset !== undefined && timelineOffset !== null) {
+      config.timelineOffset = Number(timelineOffset);
+    }
+    if (props && typeof props === "object") {
+      config.props = { ...props };
+    }
+    if (easing !== undefined && easing !== null) {
+      config.props = { ...(config.props || {}), easing: normalizeKeyframeEasing(easing) };
+    }
   }
 
   const results = [];
@@ -7522,7 +7769,7 @@ async function removeAnimationStyle(params) {
   } else {
     const currentStyles = Array.isArray(node.animationStyles) ? [...node.animationStyles] : [];
     for (const s of currentStyles) {
-      const idToRemove = typeof s === "string" ? s : s.styleId || s.id;
+      const idToRemove = typeof s === "string" ? s : s.id || s.styleId;
       if (idToRemove) {
         node.removeAnimationStyle(idToRemove);
         removedIds.push(idToRemove);
@@ -8299,7 +8546,7 @@ async function clearNodeAnimations(params) {
     if (typeof n.removeAnimationStyle === "function" && Array.isArray(n.animationStyles)) {
       const styles = [...n.animationStyles];
       for (const s of styles) {
-        const sId = typeof s === "string" ? s : s.styleId || s.id;
+        const sId = typeof s === "string" ? s : s.id || s.styleId;
         if (sId) {
           try {
             n.removeAnimationStyle(sId);
@@ -9447,7 +9694,7 @@ async function setMarkdownSpec(params) {
     pinnedProperties,
     categoryId,
     categoryName,
-    categoryColor = "BLUE",
+    categoryColor = "blue",
     appendAnnotation = false,
     componentDescriptionMarkdown,
     devStatus,
@@ -9470,7 +9717,7 @@ async function setMarkdownSpec(params) {
       } else if (typeof figma.annotations.addAnnotationCategoryAsync === "function") {
         const createdCat = await figma.annotations.addAnnotationCategoryAsync({
           label: String(categoryName).trim(),
-          color: String(categoryColor).toUpperCase(),
+          color: String(categoryColor).toLowerCase(),
         });
         if (createdCat) resolvedCategoryId = createdCat.id;
       }
@@ -9636,7 +9883,7 @@ async function manageSpecCategories(params) {
     action = "LIST",
     categoryId,
     label,
-    color = "BLUE",
+    color = "blue",
   } = params || {};
 
   if (!figma.annotations || typeof figma.annotations.getAnnotationCategoriesAsync !== "function") {
@@ -9649,7 +9896,7 @@ async function manageSpecCategories(params) {
     if (!label) throw new Error("Missing label parameter for CREATE spec category");
     const created = await figma.annotations.addAnnotationCategoryAsync({
       label: String(label),
-      color: String(color).toUpperCase(),
+      color: String(color).toLowerCase(),
     });
     return {
       success: true,
@@ -9669,7 +9916,7 @@ async function manageSpecCategories(params) {
     if (!cat) throw new Error(`AnnotationCategory not found with ID: ${categoryId}`);
     if (label !== undefined && typeof cat.setLabel === "function") cat.setLabel(String(label));
     if (color !== undefined && typeof cat.setColor === "function") {
-      cat.setColor(String(color).toUpperCase());
+      cat.setColor(String(color).toLowerCase());
     }
     return {
       success: true,

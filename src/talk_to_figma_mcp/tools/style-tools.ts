@@ -2,6 +2,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { sendCommandToFigma } from "../utils/websocket";
 import { coerceJson } from "../utils/schema-helpers";
+import { EffectSchema } from "./modification-tools";
 
 /**
  * Register style creation tools to the MCP server
@@ -118,36 +119,10 @@ export function registerStyleTools(server: McpServer): void {
 
   server.tool(
     "create_effect_style",
-    "Create a reusable effect style (shadows, blurs) in Figma's local styles.",
+    "Create a reusable effect style (shadows, blurs, glass, noise, texture, shaders) in Figma's local styles.",
     {
-      name: z.string().describe("Name for the style (e.g., 'Shadow/Medium' or 'Glass/Blur')"),
-      effects: coerceJson(
-        z.array(
-          z.object({
-            type: z.enum(["DROP_SHADOW", "INNER_SHADOW", "LAYER_BLUR", "BACKGROUND_BLUR"]).describe("Effect type"),
-            radius: z.number().optional().describe("Blur radius"),
-            offset: z
-              .object({
-                x: z.number().describe("X offset"),
-                y: z.number().describe("Y offset"),
-              })
-              .optional()
-              .describe("Shadow offset"),
-            color: z
-              .object({
-                r: z.number().min(0).max(1).describe("Red (0-1)"),
-                g: z.number().min(0).max(1).describe("Green (0-1)"),
-                b: z.number().min(0).max(1).describe("Blue (0-1)"),
-                a: z.number().min(0).max(1).optional().describe("Alpha (0-1)"),
-              })
-              .optional()
-              .describe("Effect color"),
-            visible: z.boolean().optional().describe("Whether effect is visible"),
-            spread: z.number().optional().describe("Spread radius for shadows"),
-            blendMode: z.string().optional().describe("Blend mode (e.g., 'NORMAL', 'MULTIPLY')"),
-          })
-        )
-      ).describe("Array of effects to apply and store in the style"),
+      name: z.string().describe("Name for the style (e.g., 'Shadow/Medium', 'Glass/Frosted', 'Shader/Glow')"),
+      effects: coerceJson(z.array(EffectSchema)).describe("Array of effects to apply and store in the style"),
     },
     async ({ name, effects }) => {
       try {

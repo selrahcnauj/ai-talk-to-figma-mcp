@@ -5,6 +5,65 @@ import { applyColorDefaults, applyDefault, FIGMA_DEFAULTS } from "../utils/defau
 import { Color } from "../types/color";
 import { coerceJson, coerceBoolean } from "../utils/schema-helpers";
 
+const ColorRGBASchema = z.object({
+  r: z.coerce.number().min(0).max(1).describe("Red (0-1)"),
+  g: z.coerce.number().min(0).max(1).describe("Green (0-1)"),
+  b: z.coerce.number().min(0).max(1).describe("Blue (0-1)"),
+  a: z.coerce.number().min(0).max(1).optional().describe("Alpha (0-1)"),
+});
+
+const Vector2DSchema = z.object({
+  x: z.coerce.number().describe("X component"),
+  y: z.coerce.number().describe("Y component"),
+});
+
+export const EffectSchema = z.object({
+  type: z
+    .enum([
+      "DROP_SHADOW",
+      "INNER_SHADOW",
+      "LAYER_BLUR",
+      "BACKGROUND_BLUR",
+      "GLASS",
+      "NOISE",
+      "TEXTURE",
+      "SHADER",
+    ])
+    .describe("Effect type"),
+  visible: z.boolean().optional().describe("Whether the effect is visible (default: true)"),
+  // Shadows & Blurs
+  color: ColorRGBASchema.optional().describe("Effect color (for shadows or NOISE primary color)"),
+  offset: Vector2DSchema.optional().describe("Offset (for shadows)"),
+  radius: z.coerce.number().optional().describe("Effect/blur/glass/texture radius"),
+  spread: z.coerce.number().optional().describe("Shadow spread (for shadows)"),
+  blendMode: z.string().optional().describe("Blend mode (e.g., 'NORMAL', 'MULTIPLY')"),
+  showShadowBehindNode: z.boolean().optional().describe("Whether to show drop shadow behind transparent node"),
+  blurType: z.enum(["NORMAL", "PROGRESSIVE"]).optional().describe("Blur type (for LAYER_BLUR / BACKGROUND_BLUR)"),
+  startRadius: z.coerce.number().optional().describe("Progressive blur start radius"),
+  startOffset: Vector2DSchema.optional().describe("Progressive blur start offset"),
+  endOffset: Vector2DSchema.optional().describe("Progressive blur end offset"),
+  // Glass
+  lightIntensity: z.coerce.number().min(0).max(1).optional().describe("GLASS specular highlight intensity (0-1)"),
+  lightAngle: z.coerce.number().optional().describe("GLASS specular light angle in degrees"),
+  refraction: z.coerce.number().min(0).max(1).optional().describe("GLASS refraction distortion intensity (0-1)"),
+  depth: z.coerce.number().min(1).optional().describe("GLASS refraction depth (>= 1)"),
+  dispersion: z.coerce.number().min(0).max(1).optional().describe("GLASS chromatic aberration (0-1)"),
+  // Noise & Texture
+  noiseType: z.enum(["MONOTONE", "DUOTONE", "MULTITONE"]).optional().describe("NOISE subtype (default: 'MONOTONE')"),
+  secondaryColor: ColorRGBASchema.optional().describe("NOISE secondary color (for DUOTONE)"),
+  opacity: z.coerce.number().min(0).max(1).optional().describe("NOISE opacity (for MULTITONE)"),
+  noiseSize: z.coerce.number().optional().describe("NOISE or TEXTURE grain size"),
+  noiseSizeVector: Vector2DSchema.optional().describe("Optional directional grain size (x, y); noiseSize matches x"),
+  density: z.coerce.number().min(0).max(1).optional().describe("NOISE density (0-1)"),
+  clipToShape: z.boolean().optional().describe("TEXTURE clip to shape (default: true)"),
+  // Shader
+  id: z.string().optional().describe("SHADER id from list_available_shaders (auto-imported before applying)"),
+  properties: z
+    .record(z.any())
+    .optional()
+    .describe("SHADER property overrides keyed by property-definition ID or property name"),
+});
+
 /**
  * Register modification tools to the MCP server
  * This module contains tools for modifying existing elements in Figma
@@ -372,28 +431,10 @@ export function registerModificationTools(server: McpServer): void {
   // Set Effects Tool
   server.tool(
     "set_effects",
-    "Set the visual effects of a node in Figma",
+    "Set visual effects on a node (DROP_SHADOW, INNER_SHADOW, LAYER_BLUR, BACKGROUND_BLUR, GLASS, NOISE, TEXTURE, and SHADER).",
     {
       nodeId: z.string().describe("Node ID"),
-      effects: coerceJson(z.array(
-        z.object({
-          type: z.enum(["DROP_SHADOW", "INNER_SHADOW", "LAYER_BLUR", "BACKGROUND_BLUR"]).describe("Effect type"),
-          color: z.object({
-            r: z.coerce.number().min(0).max(1).describe("Red (0-1)"),
-            g: z.coerce.number().min(0).max(1).describe("Green (0-1)"),
-            b: z.coerce.number().min(0).max(1).describe("Blue (0-1)"),
-            a: z.coerce.number().min(0).max(1).describe("Alpha (0-1)")
-          }).optional().describe("Effect color (for shadows)"),
-          offset: z.object({
-            x: z.coerce.number().describe("X offset"),
-            y: z.coerce.number().describe("Y offset")
-          }).optional().describe("Offset (for shadows)"),
-          radius: z.coerce.number().optional().describe("Effect radius"),
-          spread: z.coerce.number().optional().describe("Shadow spread (for shadows)"),
-          visible: z.boolean().optional().describe("Whether the effect is visible"),
-          blendMode: z.string().optional().describe("Blend mode")
-        })
-      )).describe("Array of effects to apply")
+      effects: coerceJson(z.array(EffectSchema)).describe("Array of effects to apply"),
     },
     async ({ nodeId, effects }) => {
       try {
@@ -419,6 +460,39 @@ export function registerModificationTools(server: McpServer): void {
               type: "text",
               text: `Error setting effects: ${error instanceof Error ? error.message : String(error)}`
             }
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // List Available Shaders Tool
+  server.tool(
+    "list_available_shaders",
+    "List all Figma shaders available to the current file (local, subscribed libraries, and user-owned) with optional import to inspect propertyDefinitions.",
+    {
+      type: z.enum(["effect", "fill"]).optional().describe("Optional filter by shader type ('effect' or 'fill')"),
+      importIds: coerceJson(z.array(z.string())).optional().describe("Optional shader IDs to import so propertyDefinitions are returned"),
+      importAll: coerceBoolean.optional().default(false).describe("If true, imports matching shaders so all propertyDefinitions are populated"),
+    },
+    async ({ type, importIds, importAll = false }) => {
+      try {
+        const result = await sendCommandToFigma("list_available_shaders", {
+          type,
+          importIds,
+          importAll,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error listing shaders: ${error instanceof Error ? error.message : String(error)}`,
+            },
           ],
           isError: true,
         };

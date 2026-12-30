@@ -9,23 +9,57 @@ import { coerceJson, coerceBoolean } from "../utils/schema-helpers";
 export const MOTION_PROPERTY_FIELDS = [
   "TRANSLATION_X",
   "TRANSLATION_Y",
+  "TRANSLATION_XY",
   "ROTATION",
   "OPACITY",
   "SCALE_X",
   "SCALE_Y",
+  "SCALE_XY",
   "WIDTH",
   "HEIGHT",
   "CORNER_RADIUS",
   "STROKE_WEIGHT",
+  "BORDER_TOP_WEIGHT",
+  "BORDER_BOTTOM_WEIGHT",
+  "BORDER_LEFT_WEIGHT",
+  "BORDER_RIGHT_WEIGHT",
   "STACK_SPACING",
+  "STACK_COUNTER_SPACING",
   "STACK_PADDING_LEFT",
   "STACK_PADDING_TOP",
   "STACK_PADDING_RIGHT",
   "STACK_PADDING_BOTTOM",
+  "GRID_ROW_GAP",
+  "GRID_COLUMN_GAP",
   "RECTANGLE_TOP_LEFT_CORNER_RADIUS",
   "RECTANGLE_TOP_RIGHT_CORNER_RADIUS",
   "RECTANGLE_BOTTOM_LEFT_CORNER_RADIUS",
   "RECTANGLE_BOTTOM_RIGHT_CORNER_RADIUS",
+  "PATH_TRIM_START",
+  "PATH_TRIM_END",
+] as const;
+
+/**
+ * Animatable effect field names supported by Figma Motion (EffectKeyframeFieldName)
+ */
+export const MOTION_EFFECT_FIELDS = [
+  "OFFSET_X",
+  "OFFSET_Y",
+  "RADIUS",
+  "SPREAD",
+  "COLOR",
+  "REFRACTION_RADIUS",
+  "SPECULAR_ANGLE",
+  "SPECULAR_INTENSITY",
+  "CHROMATIC_ABERRATION",
+  "SPLAY",
+  "REFRACTION_INTENSITY",
+  "START_RADIUS",
+  "NOISE_SIZE_X",
+  "NOISE_SIZE_Y",
+  "DENSITY",
+  "EFFECT_OPACITY",
+  "SECONDARY_COLOR",
 ] as const;
 
 /**
@@ -76,6 +110,7 @@ const KeyframeEasingSchema = z.union([
 const KeyframeValueSchema = z.union([
   z.number(),
   z.boolean(),
+  z.string(),
   z.object({
     r: z.number().min(0).max(1),
     g: z.number().min(0).max(1),
@@ -83,19 +118,38 @@ const KeyframeValueSchema = z.union([
     a: z.number().min(0).max(1).optional(),
   }),
   z.object({
-    type: z.enum(["FLOAT", "COLOR", "BOOLEAN"]),
+    type: z.enum([
+      "FLOAT",
+      "COLOR",
+      "BOOL",
+      "BOOLEAN",
+      "TEXT_DATA",
+      "VECTOR",
+      "CIRCLE",
+      "LINE",
+      "CIRCLE_POINT",
+      "COLOR_POINT",
+    ]),
     value: z.any(),
   }),
 ]);
 
 const KeyframeFieldSchema = z.union([
   z.string().describe(
-    "Property name shorthand (e.g., 'TRANSLATION_X', 'TRANSLATION_Y', 'OPACITY', 'ROTATION', 'SCALE_X', 'SCALE_Y', 'WIDTH', 'HEIGHT', 'CORNER_RADIUS', 'STACK_SPACING')"
+    "Property shorthand (e.g., 'TRANSLATION_X', 'OPACITY', 'PATH_TRIM_END', 'EFFECT/0/RADIUS', 'EFFECT/0/prop:<propertyId>', 'FILLS/0', 'STROKES/0')"
   ),
   z.object({
-    type: z.enum(["PROPERTY", "PAINT", "EFFECT"]).describe("Target field category"),
-    name: z.string().describe("Field name (e.g., 'TRANSLATION_X', 'OPACITY', 'COLOR', 'RADIUS')"),
-    index: z.number().int().min(0).optional().describe("Layer index (required for PAINT or EFFECT fields, e.g., 0 for first fill/effect)"),
+    type: z.literal("INDEXED_ITEM").describe("Native Figma Motion indexed item descriptor"),
+    collection: z.enum(["fills", "strokes", "effects"]).describe("Target collection"),
+    index: z.number().int().min(0).describe("Zero-based index in the collection"),
+    field: z.enum(MOTION_EFFECT_FIELDS).optional().describe("Effect field name (for effects collection)"),
+    propertyId: z.string().optional().describe("Shader property-definition ID (for animating shader fills/strokes/effects)"),
+  }),
+  z.object({
+    type: z.enum(["PROPERTY", "PAINT", "EFFECT"]).describe("Target field category (PAINT/EFFECT auto-convert to INDEXED_ITEM)"),
+    name: z.string().optional().describe("Field name (e.g., 'TRANSLATION_X', 'OPACITY', 'COLOR', 'RADIUS')"),
+    index: z.number().int().min(0).optional().describe("Layer index (for PAINT or EFFECT fields, e.g., 0 for first fill/effect)"),
+    propertyId: z.string().optional().describe("Shader property-definition ID when animating shader properties"),
   }),
 ]);
 
@@ -161,6 +215,7 @@ export function registerMotionTools(server: McpServer): void {
       duration: z.number().positive().optional().describe("Animation duration in seconds (e.g., 0.4)"),
       timelineOffset: z.number().min(0).optional().describe("Start offset / delay on the timeline in seconds (e.g., 0.1)"),
       easing: coerceJson(KeyframeEasingSchema).optional().describe("Optional easing override"),
+      props: coerceJson(z.record(z.any())).optional().describe("Optional style configuration props for FIGMA built-in styles (e.g., { direction: 'right', distance: 120 })"),
       autoExtendTimeline: coerceBoolean
         .optional()
         .default(true)

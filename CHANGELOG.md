@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **⚡ Bulk & Full-Screen Design Tools**: Build entire screens and update, duplicate, or delete hundreds of layers in a single step — dramatically faster than one-by-one edits, with automatic rollback if anything fails.
 - **🎞️ Motion & Animation Controls**: Animate layers directly through your AI with built-in and reusable custom styles, keyframes, timeline timing, natural spring physics, and staggered entrance animations across child layers.
+- **✨ Modern Effects & Shaders**: Apply glass, noise, texture, progressive blur, and discover/apply Figma shaders directly on layers or save them into reusable effect styles.
 - **💻 Code & Design Handoff**: Turn JSX directly into editable Figma layers, export designs as React/Tailwind/CSS, add formatted code blocks and Dev Mode links, and attach Markdown specs or visual spec cards right beside your designs.
 - **🚀 Automatic Relay & Zero-Copy Connect**: No need to keep a terminal open or copy-paste channel IDs. The relay starts automatically whenever you use your AI (with a System Tray icon on Windows and quiet idle shutdown on macOS/Linux) and connects straight to your open Figma file. Working with multiple files? Just ask your AI to list or switch between them by name.
 - **📊 Live Status Dashboard**: Open `http://localhost:3055/status` to see all open Figma files with live visual previews, which AI assistants are connected to each file, real-time activity, Dark/Light mode, and a one-click **Stop Relay** button.
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **👻 Clean Channel Switching**: Old, unused file entries are now cleared automatically when you switch files or regenerate a channel ID in Figma.
+- **🔧 Updated Motion, Specs & Dynamic-Page Reliability**: Updated Motion keyframe and style support for modern properties/effects/shaders, fixed spec category color handling, and updated effect style application for dynamic pages.
 - **🏷️ Accurate Agent Labels in Tray**: Fixed single connected AI names getting shortened to just their first letter in the Windows tray menu.
 - **🔗 Updated Links & Guides**: Replaced outdated upstream links and install snippets across the docs and manifests, and added a side-by-side comparison guide covering **AI Talk to Figma MCP vs. Figma's Official MCP** so you can pick the right tool for each task.
 
