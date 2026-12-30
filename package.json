@@ -12,7 +12,7 @@
   "files": [
     "dist",
     "scripts/launcher.js",
-    "src/claude_mcp_plugin/manifest.json",
+    "src/figma_plugin/manifest.json",
     "readme.md",
     "LICENSE",
     "TESTING.md",
@@ -29,9 +29,9 @@
     "build:win": "tsup",
     "build:watch": "tsup --watch",
     "dev": "bun run build:watch",
-    "pack": "dxt pack",
-    "sync-version": "VERSION=$(jq -r '.version' package.json) && jq --arg version \"$VERSION\" '.version = $version' manifest.json > manifest.tmp && mv manifest.tmp manifest.json",
-    "build:dxt": "npm run sync-version && npm run build && npm run pack",
+    "pack": "node node_modules/@anthropic-ai/dxt/dist/cli/cli.js pack . ai-talk-to-figma-mcp.dxt",
+    "sync-version": "bun -e \"const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));const m=JSON.parse(fs.readFileSync('manifest.json','utf8'));m.version=pkg.version;fs.writeFileSync('manifest.json',JSON.stringify(m,null,2)+'\\n');\"",
+    "build:dxt": "bun run sync-version && bun run build:win && bun run pack",
     "pub:release": "bun run build && npm publish",
     "configure-claude": "node scripts/configure-claude.js",
     "test": "jest",
@@ -69,10 +69,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/arinspunk/claude-talk-to-figma-mcp.git"
+    "url": "git+https://github.com/selrahcnauj/ai-talk-to-figma-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/arinspunk/claude-talk-to-figma-mcp/issues"
+    "url": "https://github.com/selrahcnauj/ai-talk-to-figma-mcp/issues"
   },
-  "homepage": "https://github.com/arinspunk/claude-talk-to-figma-mcp#readme"
+  "homepage": "https://github.com/selrahcnauj/ai-talk-to-figma-mcp#readme"
 }

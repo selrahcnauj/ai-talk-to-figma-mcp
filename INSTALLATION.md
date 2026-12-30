@@ -109,7 +109,7 @@ Docker is especially useful for:
 
 1. In Figma Desktop: **Menu → Plugins → Development → Import plugin from manifest...**
 2. Navigate to the folder where you cloned the repository.
-3. Select `src/claude_mcp_plugin/manifest.json` (do **not** select the root `manifest.json` — that is for Claude Desktop `.dxt`).
+3. Select `src/figma_plugin/manifest.json` (do **not** select the root `manifest.json` — that is for Claude Desktop `.dxt`).
 4. Open the **AI Talk to Figma** plugin — click the **`● Live`** status pill anytime to open the dashboard, or the gear icon for port settings, **`Auto | Light | Dark`** theme, and **`Stop Relay`**.
 
 
@@ -135,18 +135,7 @@ Automatically detects and configures:
 
 It backs up existing configs to `.bak`, lets you pick a `FIGMA_MCP_PROFILE`, prints the exact `claude mcp add` command for **Claude Code**, displays the Figma `manifest.json` path, and optionally creates the Windows tray shortcut.
 
-> **Using this fork's new tools?** The `npx` examples below install the upstream published package. To enable this fork's **Batch**, **Motion**, **Code & Spec**, **Auto-Relay**, **Auto-Join**, `list_channels`, and **Tool Profile** features, use `bun run setup:mcp` or point your MCP client at your local build:
->
-> ```json
-> {
->   "mcpServers": {
->     "ClaudeTalkToFigma": {
->       "command": "bun",
->       "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
->     }
->   }
-> }
-> ```
+> **Manual config tip:** Replace `/absolute/path/to/ai-talk-to-figma-mcp` in the examples below with the path where you cloned this repo — or run `bun run setup:mcp` to configure everything automatically.
 
 ### Tool Profiles (Optional — Reduce Schema Token Usage)
 
@@ -170,7 +159,7 @@ To pick an exact custom set, set `FIGMA_MCP_TOOL_GROUPS` to a comma-separated li
 
 #### Option A: DXT Package (easiest)
 
-1. Download `claude-talk-to-figma-mcp.dxt` from [releases](https://github.com/arinspunk/claude-talk-to-figma-mcp/releases)
+1. Download `ai-talk-to-figma-mcp.dxt` from [releases](https://github.com/selrahcnauj/ai-talk-to-figma-mcp/releases)
 2. Double-click the `.dxt` file → it installs automatically in Claude Desktop
 
 #### Option B: JSON Configuration
@@ -181,8 +170,8 @@ In Claude Desktop, go to **Settings → Developer → Edit Config**. This will o
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"]
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
     }
   }
 }
@@ -197,7 +186,7 @@ In Claude Desktop, go to **Settings → Developer → Edit Config**. This will o
 From your terminal:
 
 ```bash
-claude mcp add ClaudeTalkToFigma -- npx -p claude-talk-to-figma-mcp@latest claude-talk-to-figma-mcp-server
+claude mcp add ClaudeTalkToFigma -- bun run /absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js
 ```
 
 Verify with:
@@ -212,8 +201,8 @@ Alternatively, create a `.mcp.json` file in your project root (recommended for p
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"]
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
     }
   }
 }
@@ -233,8 +222,8 @@ Inside Claude Code, use `/mcp` to check the server status.
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"]
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
     }
   }
 }
@@ -252,11 +241,10 @@ Inside Claude Code, use `/mcp` to check the server status.
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
+      "command": "bun",
       "args": [
-        "-p",
-        "claude-talk-to-figma-mcp@latest",
-        "claude-talk-to-figma-mcp-server"
+        "run",
+        "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"
       ]
     }
   }
@@ -279,8 +267,8 @@ Inside Claude Code, use `/mcp` to check the server status.
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"]
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
     }
   }
 }
@@ -297,7 +285,7 @@ Inside Claude Code, use `/mcp` to check the server status.
 #### Option A: Command line
 
 ```bash
-code --add-mcp "{\"name\":\"ClaudeTalkToFigma\",\"command\":\"npx\",\"args\":[\"-p\",\"claude-talk-to-figma-mcp@latest\",\"claude-talk-to-figma-mcp-server\"]}"
+code --add-mcp "{\"name\":\"ClaudeTalkToFigma\",\"command\":\"bun\",\"args\":[\"run\",\"/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js\"]}"
 ```
 
 #### Option B: From the Command Palette
@@ -305,8 +293,8 @@ code --add-mcp "{\"name\":\"ClaudeTalkToFigma\",\"command\":\"npx\",\"args\":[\"
 1. Open **Command Palette** (`Cmd+Shift+P` / `Ctrl+Shift+P`)
 2. Search for **"MCP: Add Server"**
 3. Select **"Command (stdio)"**
-4. Enter the command: `npx`
-5. Enter the arguments: `-p claude-talk-to-figma-mcp@latest claude-talk-to-figma-mcp-server`
+4. Enter the command: `bun`
+5. Enter the arguments: `run /absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js`
 6. Set the name: `ClaudeTalkToFigma`
 7. Choose whether to add it **globally** or only for the **current workspace**
 
@@ -317,8 +305,8 @@ This will generate an entry in your `mcp.json` (or `.vscode/mcp.json` for worksp
   "servers": {
     "ClaudeTalkToFigma": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"]
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"]
     }
   }
 }
@@ -342,8 +330,8 @@ Confirm it works by typing `#` in the Copilot chat to see the available MCP tool
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"],
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"],
       "disabled": false,
       "alwaysAllow": []
     }
@@ -369,8 +357,8 @@ Confirm it works by typing `#` in the Copilot chat to see the available MCP tool
 {
   "mcpServers": {
     "ClaudeTalkToFigma": {
-      "command": "npx",
-      "args": ["-p", "claude-talk-to-figma-mcp@latest", "claude-talk-to-figma-mcp-server"],
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/ai-talk-to-figma-mcp/dist/talk_to_figma_mcp/server.js"],
       "disabled": false,
       "alwaysAllow": []
     }

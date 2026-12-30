@@ -95,7 +95,7 @@ You don't need to keep a terminal window open — once set up, the connection st
 
 *Enables Figma to receive commands from the agent and return responses.*
 
-In Figma Desktop go to Menu → Plugins → Development → Import plugin from manifest → inside the folder where you installed the MCP, select `src/claude_mcp_plugin/manifest.json`
+In Figma Desktop go to Menu → Plugins → Development → Import plugin from manifest → inside the folder where you installed the MCP, select `src/figma_plugin/manifest.json`
 
 ### Step 3: Configure your Agentic Tool
 
@@ -113,7 +113,7 @@ It backs up existing configs to `.bak`, lets you choose a `FIGMA_MCP_PROFILE` (`
 
 #### Manual setup: Claude Desktop
 
-Download [claude-talk-to-figma-mcp.dxt](https://github.com/arinspunk/claude-talk-to-figma-mcp/releases) (from Assets section of the latest release) and double-click. Claude configures itself automatically *(upstream build — use `bun run setup:mcp` for this fork's new tools)*.
+Download [ai-talk-to-figma-mcp.dxt](https://github.com/selrahcnauj/ai-talk-to-figma-mcp/releases) (from Assets section of the latest release) and double-click. Claude configures itself automatically.
 
 #### Cursor
 

@@ -92,7 +92,7 @@ This script will guide you through the complete testing process.
 #### Install the Figma Plugin
 
 1. In Figma Desktop: **Menu > Plugins > Development > Import plugin from manifest...**
-2. Navigate to and select `src/claude_mcp_plugin/manifest.json` from this repository
+2. Navigate to and select `src/figma_plugin/manifest.json` from this repository
 
 #### Connect Plugin to WebSocket Server
 

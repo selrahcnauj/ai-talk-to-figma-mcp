@@ -21,13 +21,13 @@ Guide to resolving the most common errors.
 
 **Solution:**
 1. In Figma: Menu → Plugins → Development → Import plugin from manifest
-2. Select `manifest.json` from the `src/claude_mcp_plugin/` folder
+2. Select `manifest.json` from the `src/figma_plugin/` folder
 3. Restart Figma if necessary
 
 ### "MCP not available"
 
 **Claude Desktop:**
-1. Download the latest version of `claude-talk-to-figma-mcp.dxt` from [releases](https://github.com/arinspunk/claude-talk-to-figma-mcp/releases).
+1. Download the latest version of `ai-talk-to-figma-mcp.dxt` from [releases](https://github.com/selrahcnauj/ai-talk-to-figma-mcp/releases).
 2. Double-click the file to launch it. Claude Desktop will install and configure it automatically.
 3. Restart Claude Desktop and verify that "ClaudeTalkToFigma" appears in the MCPs menu.
 
@@ -152,7 +152,7 @@ If port 3055 is occupied:
 
 ## Still having issues?
 
-1. Check the [open issues](https://github.com/arinspunk/claude-talk-to-figma-mcp/issues) on GitHub
+1. Check the [open issues](https://github.com/selrahcnauj/ai-talk-to-figma-mcp/issues) on GitHub
 2. Open a new issue with:
    - Problem description
    - Steps to reproduce

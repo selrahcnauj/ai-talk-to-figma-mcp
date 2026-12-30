@@ -15,7 +15,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 const SERVER_PATH = path.join(REPO_ROOT, "dist", "talk_to_figma_mcp", "server.js");
-const MANIFEST_PATH = path.join(REPO_ROOT, "src", "claude_mcp_plugin", "manifest.json");
+const MANIFEST_PATH = path.join(REPO_ROOT, "src", "figma_plugin", "manifest.json");
 const CREATE_SHORTCUT_SCRIPT = path.join(REPO_ROOT, "launcher", "create-shortcut.ps1");
 
 const IS_WIN = process.platform === "win32";
