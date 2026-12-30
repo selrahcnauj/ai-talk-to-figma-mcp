@@ -44,6 +44,7 @@ export function registerComponentTools(server: McpServer): void {
               text: `Error creating component instance: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -82,6 +83,7 @@ export function registerComponentTools(server: McpServer): void {
               text: `Error creating component from node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -120,6 +122,7 @@ export function registerComponentTools(server: McpServer): void {
               text: `Error creating component set: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -156,6 +159,7 @@ export function registerComponentTools(server: McpServer): void {
               text: `Error setting instance variant: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -248,7 +252,7 @@ export function registerComponentTools(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: JSON.stringify(typedResult, null, 2),
+              text: JSON.stringify(typedResult),
             },
           ],
         };
@@ -262,6 +266,7 @@ export function registerComponentTools(server: McpServer): void {
               }`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -284,7 +289,7 @@ export function registerComponentTools(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: JSON.stringify(typedResult, null, 2),
+              text: JSON.stringify(typedResult),
             },
           ],
         };
@@ -298,6 +303,7 @@ export function registerComponentTools(server: McpServer): void {
               }`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -335,4 +341,129 @@ export function registerComponentTools(server: McpServer): void {
       }
     }
   );
+
+  // Add Component Property Tool (String TEXT, BOOLEAN, INSTANCE_SWAP)
+  server.tool(
+    "add_component_property",
+    "Add a native String (TEXT), Boolean (visibility), or Instance Swap property to a Component or Component Set in Figma, and optionally bind it to an inner child layer.",
+    {
+      nodeId: z.string().describe("The ID of the COMPONENT or COMPONENT_SET node"),
+      name: z.string().describe("Property name (e.g., 'Label', 'Show Icon', 'Track Title')"),
+      type: z.enum(["TEXT", "BOOLEAN", "INSTANCE_SWAP"]).default("TEXT").describe("Component property type"),
+      defaultValue: z.union([z.string(), z.boolean()]).optional().describe("Default value for the property"),
+      targetNodeId: z.union([z.string(), z.array(z.string())]).optional().describe("Optional child layer ID (or array of IDs) to bind to immediately"),
+    },
+    async (params) => {
+      try {
+        const result = await sendCommandToFigma("add_component_property", params);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `Error adding component property: ${error instanceof Error ? error.message : String(error)}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // Bind Component Property Tool
+  server.tool(
+    "bind_component_property",
+    "Bind an existing component property to a layer inside a Component (e.g. text characters, visibility, or instance swap).",
+    {
+      nodeId: z.string().describe("The ID of the child node to bind (e.g. text node or layer)"),
+      propertyKey: z.string().describe("The property key returned by add_component_property"),
+      propertyType: z.enum(["characters", "visible", "mainComponent"]).default("characters").describe("The attribute to bind"),
+    },
+    async (params) => {
+      try {
+        const result = await sendCommandToFigma("bind_component_property", params);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `Error binding component property: ${error instanceof Error ? error.message : String(error)}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // Delete Component Property Tool
+  server.tool(
+    "delete_component_property",
+    "Delete a component property definition from a Component or ComponentSet in Figma.",
+    {
+      nodeId: z.string().describe("The ID of the COMPONENT or COMPONENT_SET node"),
+      propertyKey: z.string().describe("The property key to delete"),
+    },
+    async (params) => {
+      try {
+        const result = await sendCommandToFigma("delete_component_property", params);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `Error deleting component property: ${error instanceof Error ? error.message : String(error)}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // Get Component Properties Tool
+  server.tool(
+    "get_component_properties",
+    "Get all component property definitions and values from a Component, ComponentSet, or Instance in Figma.",
+    {
+      nodeId: z.string().describe("The ID of the COMPONENT, COMPONENT_SET, or INSTANCE node"),
+    },
+    async ({ nodeId }) => {
+      try {
+        const result = await sendCommandToFigma("get_component_properties", { nodeId });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `Error getting component properties: ${error instanceof Error ? error.message : String(error)}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+
+  // Create Native Slot Tool (Figma Slots API)
+  server.tool(
+    "create_slot",
+    "Create a native freeform Slot inside a Component or ComponentSet in Figma, allowing designers to insert arbitrary layers into instances.",
+    {
+      componentId: z.string().describe("The ID of the COMPONENT or COMPONENT_SET node"),
+      name: z.string().default("Content Slot").describe("Display name for the slot"),
+      stretchChildOnInsert: z.boolean().default(true).describe("Whether inserted children auto-stretch to fill container"),
+      minChildren: z.number().optional().describe("Minimum allowed children limit"),
+      maxChildren: z.number().optional().describe("Maximum allowed children limit"),
+      displayEmptyByDefault: z.boolean().default(false).describe("Whether empty slot placeholder stays visible"),
+      allowPreferredValuesOnly: z.boolean().default(false).describe("Whether to enforce preferred components only"),
+    },
+    async (params) => {
+      try {
+        const result = await sendCommandToFigma("create_slot", params);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `Error creating slot: ${error instanceof Error ? error.message : String(error)}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
 }

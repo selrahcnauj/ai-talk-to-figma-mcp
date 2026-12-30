@@ -2,451 +2,1781 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Claude MCP Plugin</title>
+    <title>Claude Talk to Figma</title>
     <style>
+      :root {
+        --bg: var(--figma-color-bg, #1e1e1e);
+        --bg-secondary: var(--figma-color-bg-secondary, #2c2c2c);
+        --bg-tertiary: var(--figma-color-bg-tertiary, #383838);
+        --bg-hover: var(--figma-color-bg-hover, rgba(255, 255, 255, 0.08));
+        --text: var(--figma-color-text, #ffffff);
+        --text-secondary: var(--figma-color-text-secondary, rgba(255, 255, 255, 0.7));
+        --text-tertiary: var(--figma-color-text-tertiary, rgba(255, 255, 255, 0.45));
+        --border: var(--figma-color-border, rgba(255, 255, 255, 0.12));
+        --border-strong: var(--figma-color-border-strong, rgba(255, 255, 255, 0.24));
+        --brand: var(--figma-color-bg-brand, #0d99ff);
+        --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
+        --on-brand: var(--figma-color-text-onbrand, #ffffff);
+
+        --status-ok: #14ae5c;
+        --status-ok-bg: rgba(20, 174, 92, 0.14);
+        --status-warn: #f2994a;
+        --status-warn-bg: rgba(242, 153, 74, 0.15);
+        --status-err: #f24822;
+        --status-err-bg: rgba(242, 72, 34, 0.15);
+      }
+
+      body.theme-light {
+        --bg: #ffffff;
+        --bg-secondary: #f5f5f5;
+        --bg-tertiary: #ebebeb;
+        --bg-hover: rgba(0, 0, 0, 0.05);
+        --text: #1e1e1e;
+        --text-secondary: rgba(0, 0, 0, 0.65);
+        --text-tertiary: rgba(0, 0, 0, 0.42);
+        --border: rgba(0, 0, 0, 0.1);
+        --border-strong: rgba(0, 0, 0, 0.22);
+        --brand: #0d99ff;
+        --brand-hover: #007be5;
+        --on-brand: #ffffff;
+      }
+
+      body.theme-dark {
+        --bg: #1e1e1e;
+        --bg-secondary: #2c2c2c;
+        --bg-tertiary: #383838;
+        --bg-hover: rgba(255, 255, 255, 0.08);
+        --text: #ffffff;
+        --text-secondary: rgba(255, 255, 255, 0.7);
+        --text-tertiary: rgba(255, 255, 255, 0.45);
+        --border: rgba(255, 255, 255, 0.12);
+        --border-strong: rgba(255, 255, 255, 0.24);
+        --brand: #0d99ff;
+        --brand-hover: #007be5;
+        --on-brand: #ffffff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
       body {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         margin: 0;
-        font-size: 12px;
-        padding: 16px;
-        color: #400B55;
-        background-color: #FDF8FF;
-      }
-      .dark {
-        color: #fff;
-        background-color: #2c2c2c;
-      }
-      .mcp-plugin__mode {
-        position: absolute;
-        bottom: -8px;
-        right: -4px;
-        cursor: pointer;
-        transition: ease 0.2s;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 4px;
-        font-size: 10px;
-        opacity: 0.4;
-      }
-      .mcp-plugin__mode:hover {
-        opacity: 1;
-      }
-      .mcp-plugin {
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        gap: 24px;
+        padding: 0;
+        width: 100%;
         height: 100%;
-      }
-      .mcp-plugin__header {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-      }
-      .mcp-plugin__header-title {
-        font-size: 14px;
-        margin: 0;
-      }
-      .mcp-plugin__header-description {
-        font-size: 12px;
-        margin: 0;
-      }
-      .dark .mcp-plugin__header-description {
-        color: #CCCCCC;
-      }
-      .mcp-plugin__content {
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-      }
-      .mcp-plugin__connection-status {
-        padding: 8px;
-        border-radius: 4px;
-        height: 32px;
+        overflow: hidden;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 11px;
         line-height: 1.35;
+        background: var(--bg);
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
       }
-      .mcp-plugin__content-activity {
+
+      .mcp-shell {
         display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        height: 100vh;
+        padding: 12px;
       }
-      .mcp-plugin__connection-status.connected {
-        background: #D8FFBB;
-        color: #223005;
-      }
-      .mcp-plugin__connection-status.disconnected {
-        background-color: #FFC8BD;
-        color: #280B06;
-      }
-      .mcp-plugin__connection-status.info {
-        background-color: #BBFFFD;
-        color: #0B4240;
-      }
-      .mcp-plugin__channel-name {
-        font-weight: bold;
-        text-decoration: underline;
-        cursor: pointer;
-        position: relative;
-      }
-      .mcp-plugin__channel-name:hover {
-        text-decoration: none;
-      }
-      .mcp-plugin__channel-name::after {
-        content: "Click to copy";
-        position: absolute;
-        bottom: 16px;
-        left: 50%;
-        transform: translateX(-50%);
-        background-color: #223005;
-        color: #fff;
-        padding: 4px 8px;
-        border-radius: 4px;
-        font-size: 10px;
-        font-weight: normal;
-        white-space: nowrap;
-        opacity: 0;
-        visibility: hidden;
-        transition: opacity 0.2s, visibility 0.2s;
-        pointer-events: none;
-        z-index: 100;
-      }
-      .dark .mcp-plugin__channel-name::after {
-        background-color: #2c2c2c;
-      }
-      .mcp-plugin__channel-name:hover::after {
-        opacity: 1;
-        visibility: visible;
-      }
-      .mcp-plugin__button {
+
+      /* ── Row 1: Compact Header ───────────────────────────────────────── */
+      .mcp-header {
         display: flex;
         align-items: center;
-        justify-content: center;
-        height: 32px;
-        width: 96px;
-        border: 1px solid #732392; 
-        background-color: #732392;
-        color: #fff;
-        border-radius: 4px;
+        justify-content: space-between;
+        height: 24px;
+        gap: 8px;
+      }
+
+      .mcp-brand {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .mcp-logo {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        color: var(--brand);
+      }
+
+      .mcp-title {
         font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+
+      .mcp-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 18px;
+        padding: 0 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        background: var(--status-err-bg);
+        color: var(--status-err);
+        transition: background-color 150ms ease, color 150ms ease;
+      }
+
+      .mcp-pill[data-state="connected"] {
+        background: var(--status-ok-bg);
+        color: var(--status-ok);
+      }
+
+      .mcp-pill[data-state="connecting"] {
+        background: var(--status-warn-bg);
+        color: var(--status-warn);
+      }
+
+      .mcp-pill[data-state="disconnected"] {
+        background: var(--status-err-bg);
+        color: var(--status-err);
+      }
+
+      .mcp-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      .mcp-pill[data-state="connecting"] .mcp-dot {
+        animation: pulse-dot 1.1s ease-in-out infinite;
+      }
+
+      @keyframes pulse-dot {
+        0%,
+        100% {
+          opacity: 1;
+          transform: scale(1);
+        }
+        50% {
+          opacity: 0.35;
+          transform: scale(0.75);
+        }
+      }
+
+      .mcp-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-secondary);
         cursor: pointer;
-        transition: ease 0.2s;
-        margin-left: auto;
+        transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
       }
-      .dark .mcp-plugin__button {
-        border-color: #5467F7;
-        background-color: #5467F7;
-        color: #ffffff;
+
+      .icon-btn:hover {
+        background: var(--bg-hover);
+        color: var(--text);
       }
-      .mcp-plugin__button:hover {
-        background-color: transparent;
-        color: #732392;
+
+      .icon-btn.is-active {
+        background: var(--bg-tertiary);
+        color: var(--text);
+        border-color: var(--border);
       }
-      .dark .mcp-plugin__button:hover {
-        background-color: transparent;
-        color: #ffffff;
-        border-color: #5467F7;
+
+      .icon-btn--sm {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
       }
-      .mcp-plugin__button--secondary {
-        background-color: transparent;
-        color: #732392;
+
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 1px;
       }
-      .dark .mcp-plugin__button--secondary {
-        background-color: transparent;
-        color: #fff;
-        border-color: #5467F7;
+
+      /* ── Row 2: Channel Card / Inline Settings ───────────────────────── */
+      .mcp-card {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 10px 11px;
+        border-radius: 8px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border);
+        min-height: 0;
       }
-      .mcp-plugin__button--secondary:hover {
-        background-color: #732392;
-        color: #fff;
+
+      .card-view {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 100%;
+        gap: 8px;
       }
-      .dark .mcp-plugin__button--secondary:hover {
-        background-color: #5467F7;
-        color: #ffffff;
-        border-color: #5467F7;
+
+      .card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 18px;
       }
-      .mcp-plugin__button:disabled {
-        display: none;
+
+      .card-label {
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
       }
+
+      .channel-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .channel-chip {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 32px;
+        padding: 0 10px;
+        border-radius: 6px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        color: var(--text);
+        cursor: pointer;
+        user-select: text;
+        transition: border-color 150ms ease, background-color 150ms ease;
+        min-width: 0;
+      }
+
+      .channel-chip:hover {
+        border-color: var(--border-strong);
+      }
+
+      .channel-chip.is-empty {
+        color: var(--text-tertiary);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0;
+        cursor: default;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn-copy {
+        height: 32px;
+        min-width: 72px;
+        background: var(--bg-tertiary);
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .btn-copy:hover:not(:disabled) {
+        border-color: var(--border-strong);
+      }
+
+      .btn-copy.is-copied {
+        background: var(--status-ok-bg);
+        color: var(--status-ok);
+        border-color: rgba(20, 174, 92, 0.4);
+      }
+
+      .btn-primary {
+        background: var(--brand);
+        color: var(--on-brand);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--brand-hover);
+      }
+
+      .btn-secondary {
+        background: transparent;
+        color: var(--text-secondary);
+        border-color: var(--border-strong);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: var(--bg-hover);
+        color: var(--text);
+      }
+
+      .telemetry {
+        font-size: 11px;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .telemetry.is-error {
+        color: var(--status-err);
+      }
+
+      .telemetry.is-warn {
+        color: var(--status-warn);
+      }
+
+      /* ── Inline Port Settings ────────────────────────────────────────── */
+      .port-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .port-input {
+        flex: 1;
+        height: 32px;
+        padding: 0 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        min-width: 0;
+      }
+
+      /* ── Row 3: Activity & Footer Action ─────────────────────────────── */
+      .mcp-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        height: 30px;
+      }
+
+      .activity-slot {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+      }
+
+      .idle-note {
+        font-size: 11px;
+        color: var(--text-tertiary);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .progress-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 10px;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progress-msg {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .progress-pct {
+        font-weight: 600;
+        flex-shrink: 0;
+      }
+
+      .progress-pct.is-error {
+        color: var(--status-err);
+      }
+
+      .progress-track {
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--bg-tertiary);
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        width: 0%;
+        height: 100%;
+        border-radius: 999px;
+        background: var(--brand);
+        transition: width 220ms ease;
+      }
+
       .hidden {
         display: none !important;
       }
-      .mcp-plugin__progress {
+
+      /* ── Collapsed Single-Bar Mode (300 × 44px) ──────────────────────── */
+      .mini-channel {
+        display: none;
+        align-items: center;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        cursor: pointer;
+        transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+      }
+
+      .mini-channel:hover:not(:disabled) {
+        border-color: var(--border-strong);
+      }
+
+      .mini-channel:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .mini-channel.is-copied {
+        background: var(--status-ok-bg);
+        color: var(--status-ok);
+        border-color: rgba(20, 174, 92, 0.4);
+      }
+
+      #btn-collapse svg {
+        transition: transform 150ms ease;
+      }
+
+      body.is-collapsed .mcp-shell {
+        padding: 10px 12px;
+        gap: 0;
+        justify-content: center;
+      }
+
+      body.is-collapsed .mcp-card,
+      body.is-collapsed .mcp-footer,
+      body.is-collapsed #btn-stats,
+      body.is-collapsed #btn-settings,
+      body.is-collapsed #btn-theme {
+        display: none !important;
+      }
+
+      body.is-collapsed .mini-channel {
+        display: inline-flex;
+      }
+
+      body.is-collapsed #btn-collapse svg {
+        transform: rotate(180deg);
+      }
+
+      /* ── Inline Token Stats View ─────────────────────────────────────── */
+      .telemetry--clickable {
+        cursor: pointer;
+        transition: color 150ms ease;
+      }
+
+      .telemetry--clickable:hover {
+        color: var(--text);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
+      .card-view {
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .stats-actions {
         display: flex;
-        flex-direction: column;
-        width: calc(100% - 112px);
+        align-items: center;
         gap: 4px;
       }
-      .mcp-plugin__progress-bar {
-        width: 100%; 
-        height: 4px; 
-        background-color: #EDD0F8; 
+
+      .mini-pill-btn {
+        height: 18px;
+        padding: 0 6px;
         border-radius: 4px;
-      }
-      .dark .mcp-plugin__progress-bar {
-        background-color: #575757;
-      }
-      .mcp-plugin__progress-bar-fill {
-        width: 0%; 
-        height: 4px; 
-        background-color: #732392; 
-        border-radius: 4px; 
-        transition: width 0.3s;
-      }
-      .dark .mcp-plugin__progress-bar-fill {
-        background-color: #5467F7;
-      }
-      .mcp-plugin__progress-indicators {
-        display: flex;
-        justify-content: space-between;
-        gap: 16px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text-secondary);
+        font-family: inherit;
         font-size: 10px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+        transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
       }
-      .dark .mcp-plugin__progress-indicators {
-        color: #ABABAB;
+
+      .mini-pill-btn:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
       }
-      #progress-status {
-        display: none;
+
+      .stats-kpis {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
       }
-      .operation-error {
-        color: #f87359ff;
+
+      .stats-kpi {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        min-width: 0;
+      }
+
+      .stats-kpi-val {
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stats-kpi-sub {
+        font-size: 9.5px;
+        color: var(--text-tertiary);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .stats-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding-right: 2px;
+      }
+
+      .stats-list::-webkit-scrollbar {
+        width: 4px;
+      }
+
+      .stats-list::-webkit-scrollbar-thumb {
+        background: var(--border-strong);
+        border-radius: 999px;
+      }
+
+      .stats-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        flex: 1;
+        padding: 18px 8px;
+        font-size: 10.5px;
+        color: var(--text-tertiary);
+        text-align: center;
+      }
+
+      .stats-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 5px 6px;
+        border-radius: 6px;
+        transition: background-color 150ms ease;
+      }
+
+      .stats-row:hover {
+        background: var(--bg-hover);
+      }
+
+      .stats-row-main {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stats-left {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .stats-rank {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        font-size: 9.5px;
+        font-weight: 700;
+        color: var(--text-secondary);
+        flex-shrink: 0;
+      }
+
+      .stats-rank--top {
+        background: rgba(13, 153, 255, 0.16);
+        border-color: rgba(13, 153, 255, 0.4);
+        color: var(--brand);
+      }
+
+      .stats-cmd {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .stats-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
+      .stats-count {
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        font-size: 9.5px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .stats-tok {
+        font-weight: 700;
+        font-size: 10.5px;
+        color: var(--text);
+        min-width: 36px;
+        text-align: right;
+      }
+
+      .stats-bar-track {
+        width: 100%;
+        height: 3px;
+        border-radius: 999px;
+        background: var(--bg-tertiary);
+        overflow: hidden;
+      }
+
+      .stats-bar-fill {
+        display: flex;
+        height: 100%;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .stats-bar-out {
+        height: 100%;
+        background: var(--brand);
+      }
+
+      .stats-bar-in {
+        height: 100%;
+        background: rgba(13, 153, 255, 0.35);
+      }
+
+      /* ── Compact Agent Presence Pill ─────────────────────────────────── */
+      .card-top-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .agent-presence {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        max-width: 175px;
+        min-width: 0;
+        height: 18px;
+        padding: 1px 6px 1px 4px;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
+        cursor: default;
+      }
+
+      .agent-presence.is-empty {
+        padding: 1px 7px;
+        color: var(--text-tertiary);
+      }
+
+      .agent-icons {
+        display: inline-flex;
+        align-items: center;
+        flex-shrink: 0;
+      }
+
+      .agent-icon-badge {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        border: 1.5px solid var(--bg);
+      }
+
+      .agent-icon-badge + .agent-icon-badge {
+        margin-left: -5px;
+      }
+
+      .agent-presence-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* ── Stats Commands | Agents Toggle & Drill-Down ─────────────────── */
+      .stats-mode-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-height: 22px;
+      }
+
+      .stats-seg {
+        display: inline-flex;
+        padding: 2px;
+        border-radius: 6px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        gap: 2px;
+      }
+
+      .stats-seg-btn {
+        height: 18px;
+        padding: 0 7px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 10px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+
+      .stats-seg-btn:hover {
+        color: var(--text);
+      }
+
+      .stats-seg-btn.is-active {
+        background: var(--bg-tertiary);
+        color: var(--text);
+      }
+
+      .stats-drill-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 6px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text-secondary);
+        font-size: 10px;
+        font-weight: 500;
+        cursor: pointer;
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .stats-drill-back:hover {
+        background: var(--bg-hover);
+        color: var(--text);
+      }
+
+      .stats-row--clickable {
+        cursor: pointer;
+        border-radius: 4px;
+        padding: 2px 3px;
+        margin: -2px -3px;
+        transition: background-color 120ms ease;
+      }
+
+      .stats-row--clickable:hover {
+        background: var(--bg-hover);
       }
     </style>
   </head>
-  <body class="dark">
-    <div class="container mcp-plugin">
-      <div class="mcp-plugin__mode">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="20"
-          height="20"
-          fill="#400b55"
-          class="mcp-plugin__mode-moon hidden"
-          viewBox="0 -960 960 960"><path d="M483.11-116q-76.3 0-143.05-28.93-66.76-28.93-116.48-78.65t-78.65-116.48Q116-406.81 116-483.11q0-125.27 75.12-223.93 75.11-98.65 198.19-129.65-10.08 96.31 20.34 181.27 30.43 84.96 97.12 151.65 64.69 64.69 151.65 94.62 86.96 29.92 178.27 19.84-29.38 121.08-128.85 197.19Q608.38-116 483.11-116m-.11-52q88 0 164-45t115-122.11q-83-5.01-158.5-39.56T469-468.3q-60-60.08-94-134.89T335-762q-77 41-122 116.18-45 75.19-45 162.82 0 131.25 91.88 223.12Q351.75-168 483-168m-14-300.38"/></svg>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="20"
-          height="20"
-          fill="#fff"
-          class="mcp-plugin__mode-sun"
-          viewBox="0 -960 960 960">
-            <path d="M454-794.31V-902h52v107.69zM454-58v-107.69h52V-58zm340.31-396v-52H902v52zM58-454v-52h107.69v52zm660.31-227.15-37.16-37.16L759-798.38 798.38-759zM202-162.62 162.62-202l79.07-76.85 37.16 37.16zm557 0-77.85-79.07 37.16-37.16L798.38-202zM241.69-681.15 162.62-759 202-798.38l76.85 80.07zm82.54 356.92Q260-388.46 260-480t64.23-155.77T480-700t155.77 64.23T700-480t-64.23 155.77T480-260t-155.77-64.23M599-360.5q49-49.5 49-119.75 0-70.24-48.75-119-48.76-48.75-119-48.75Q410-648 361-599.25q-49 48.76-49 119 0 70.25 48.75 119.75 48.76 49.5 119 49.5Q550-311 599-360.5M481-481"/></svg>
-      </div>
-      <div class="header mcp-plugin__header">
-        <h1 class="mcp-plugin__header-title">🤖🎨 Claude Talk to Figma</h1>
-        <p class="mcp-plugin__header-description">AI agents reading and modifing Figma designs</p>
-      </div>
-      <div class="content mcp-plugin__content">   
-        <div id="connection-status" class="disconnected mcp-plugin__connection-status">
-          Disconnected from server…<br>Try to reconnect clicking the button
+  <body>
+    <div class="mcp-shell">
+      <!-- Row 1: Compact Header -->
+      <header class="mcp-header">
+        <div class="mcp-brand">
+          <svg class="mcp-logo" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" />
+            <rect x="9" y="1.5" width="5.5" height="5.5" rx="2.75" fill="currentColor" opacity="0.7" />
+            <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.7" />
+            <path d="M9 11.75h5.5M11.75 9v5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span class="mcp-title">Talk to Figma</span>
+          <span id="status-pill" class="mcp-pill" data-state="disconnected">
+            <span class="mcp-dot"></span>
+            <span id="status-pill-text">Offline</span>
+          </span>
         </div>
-        <div class="mcp-plugin__content-activity">
-          <div id="progress-container" class="hidden mcp-plugin__progress">
-            <div class="mcp-plugin__progress-bar">
-              <div id="progress-bar" class="mcp-plugin__progress-bar-fill"></div>
-            </div>
-            <div class="mcp-plugin__progress-indicators">
-              <div id="progress-status">Not started</div>
-              <div id="progress-message" class="mcp-plugin__progress-message">No operation in progress</div>
-              <div id="progress-percentage">0%</div>
-            </div>
-          </div>
-          <button id="btn-connect" class="mcp-plugin__button mcp-plugin__button--primary">Connect</button>
-          <button id="btn-disconnect" class="mcp-plugin__button mcp-plugin__button--secondary" disabled>
-            Disconnect
+        <div class="mcp-header-actions">
+          <button id="btn-stats" class="icon-btn" type="button" title="MCP token usage" aria-label="MCP token usage">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="9" width="2.8" height="5" rx="0.8" fill="currentColor" opacity="0.7" />
+              <rect x="6.6" y="5" width="2.8" height="9" rx="0.8" fill="currentColor" />
+              <rect x="11.2" y="2" width="2.8" height="12" rx="0.8" fill="currentColor" opacity="0.85" />
+            </svg>
+          </button>
+          <button id="btn-settings" class="icon-btn" type="button" title="Relay port settings" aria-label="Relay port settings">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M6.6 1.8h2.8l.4 1.6a4.8 4.8 0 0 1 1.1.6l1.5-.6 1.4 2.4-1.2 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.2 1.1-1.4 2.4-1.5-.6c-.3.2-.7.5-1.1.6l-.4 1.6H6.6l-.4-1.6a4.8 4.8 0 0 1-1.1-.6l-1.5.6-1.4-2.4 1.2-1.1A4.8 4.8 0 0 1 3.3 8c0-.4 0-.7.1-1.1L2.2 5.8l1.4-2.4 1.5.6c.3-.2.7-.5 1.1-.6l.4-1.6Z"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linejoin="round"
+              />
+              <circle cx="8" cy="8" r="1.9" stroke="currentColor" stroke-width="1.3" />
+            </svg>
+          </button>
+          <button id="btn-theme" class="icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
+            <svg id="icon-sun" class="hidden" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4" />
+              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+            <svg id="icon-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button id="btn-mini-channel" class="mini-channel" type="button" title="Click to copy channel" disabled>—</button>
+          <button id="btn-collapse" class="icon-btn" type="button" title="Collapse window" aria-label="Collapse window">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.5 9.8L8 6.2l3.5 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
           </button>
         </div>
-      </div>
+      </header>
+
+      <!-- Row 2: Channel Card / Inline Settings -->
+      <section class="mcp-card">
+        <!-- Default View: Channel Card -->
+        <div id="view-channel" class="card-view">
+          <div class="card-top">
+            <span class="card-label">Channel</span>
+            <div class="card-top-right">
+              <div id="agent-presence" class="agent-presence hidden" title="Waiting for an AI agent"></div>
+              <button id="btn-regen" class="icon-btn icon-btn--sm" type="button" title="Generate new channel ID" aria-label="Generate new channel ID">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.55M13.5 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="channel-row">
+            <button id="channel-chip" class="channel-chip is-empty" type="button" title="Click to copy connection command" disabled>
+              <span id="channel-text">Waiting…</span>
+            </button>
+            <button id="btn-copy" class="btn btn-copy" type="button" disabled>Copy</button>
+          </div>
+
+          <div id="telemetry-line" class="telemetry telemetry--clickable" title="Click for Top N command token usage">Not connected</div>
+        </div>
+
+        <!-- Inline Token Stats View -->
+        <div id="view-stats" class="card-view hidden" style="gap: 8px;">
+          <div class="card-top">
+            <span class="card-label">MCP Token Usage</span>
+            <div class="stats-actions">
+              <button id="btn-top-limit" class="mini-pill-btn" type="button" title="Cycle Top 10 / Top 5 / All">Top 10</button>
+              <button id="btn-reset-stats" class="mini-pill-btn" type="button" title="Clear session token stats">Reset</button>
+              <button id="btn-close-stats" class="icon-btn icon-btn--sm" type="button" title="Back to channel" aria-label="Close token stats">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="stats-mode-row">
+            <div class="stats-seg" role="tablist" aria-label="Token stats view">
+              <button id="btn-stats-commands" class="stats-seg-btn is-active" type="button" role="tab" aria-selected="true">Commands</button>
+              <button id="btn-stats-agents" class="stats-seg-btn" type="button" role="tab" aria-selected="false">Agents</button>
+            </div>
+            <button id="btn-stats-back" class="stats-drill-back hidden" type="button" title="Back to all agents"></button>
+          </div>
+
+          <div class="stats-kpis">
+            <div class="stats-kpi">
+              <span id="stats-total-tok" class="stats-kpi-val">~0 tok</span>
+              <span id="stats-split-tok" class="stats-kpi-sub">↑0 in · ↓0 out</span>
+            </div>
+            <div class="stats-kpi">
+              <span id="stats-cmd-count" class="stats-kpi-val">0 cmds</span>
+              <span id="stats-cmd-sub" class="stats-kpi-sub">No activity yet</span>
+            </div>
+          </div>
+
+          <div id="stats-list" class="stats-list"></div>
+        </div>
+
+        <!-- Inline Settings View -->
+        <div id="view-settings" class="card-view hidden">
+          <div class="card-top">
+            <span class="card-label">Relay Port</span>
+            <button id="btn-close-settings" class="icon-btn icon-btn--sm" type="button" title="Back to channel" aria-label="Close settings">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="port-row">
+            <input id="input-port" class="port-input" type="number" min="1024" max="65535" value="3055" aria-label="Relay server port" />
+            <button id="btn-save-port" class="btn btn-primary" type="button" style="height: 32px;">Save</button>
+          </div>
+
+          <div class="telemetry">Default :3055 · Stored in Figma</div>
+        </div>
+      </section>
+
+      <!-- Row 3: Activity Strip + Primary Action -->
+      <footer class="mcp-footer">
+        <div class="activity-slot">
+          <div id="idle-indicator" class="idle-note">Ready to connect · :3055</div>
+          <div id="progress-container" class="hidden" style="display: flex; flex-direction: column; gap: 4px;">
+            <div class="progress-meta">
+              <span id="progress-message" class="progress-msg">Working…</span>
+              <span id="progress-percentage" class="progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="progress-bar" class="progress-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-toggle-conn" class="btn btn-primary" type="button">Connect</button>
+      </footer>
     </div>
 
     <script>
-      /**
-       * ClaudeMCPPlugin Class
-       * Managed WebSocket connection, Figma communication, and UI state.
-       */
+      const DEBUG_LOGS = false;
+      const debugLog = (...args) => {
+        if (DEBUG_LOGS) console.log(...args);
+      };
+
       class ClaudeMCPPlugin {
         constructor() {
           this.state = {
             connected: false,
+            connecting: false,
             socket: null,
             serverPort: 3055,
+            theme: "auto",
             pendingRequests: new Map(),
+            inFlightCommands: new Map(),
+            commandStats: new Map(),
+            agentStats: new Map(),
+            statsViewMode: "commands",
+            selectedStatsAgent: null,
+            svgUid: 0,
+            commandCount: 0,
+            totalInTokens: 0,
+            totalOutTokens: 0,
+            totalImages: 0,
+            topLimit: 10,
+            lastCommandLabel: null,
             channel: null,
+            manualDisconnect: false,
+            reconnectAttempts: 0,
+            reconnectTimer: null,
+            copyResetTimer: null,
+            progressHideTimer: null,
+            activeCardView: "channel",
+            collapsed: false,
+            settingsLoaded: false,
+            pendingAutoConnect: false,
+            connectedAgents: [],
           };
 
-          // Cache DOM elements
           this.ui = {
-            connectBtn: document.getElementById("btn-connect"),
-            disconnectBtn: document.getElementById("btn-disconnect"),
-            connectionStatus: document.getElementById("connection-status"),
+            statusPill: document.getElementById("status-pill"),
+            statusPillText: document.getElementById("status-pill-text"),
+            btnStats: document.getElementById("btn-stats"),
+            btnSettings: document.getElementById("btn-settings"),
+            btnCloseSettings: document.getElementById("btn-close-settings"),
+            btnCloseStats: document.getElementById("btn-close-stats"),
+            btnTopLimit: document.getElementById("btn-top-limit"),
+            btnResetStats: document.getElementById("btn-reset-stats"),
+            btnStatsCommands: document.getElementById("btn-stats-commands"),
+            btnStatsAgents: document.getElementById("btn-stats-agents"),
+            btnStatsBack: document.getElementById("btn-stats-back"),
+            btnTheme: document.getElementById("btn-theme"),
+            btnMiniChannel: document.getElementById("btn-mini-channel"),
+            btnCollapse: document.getElementById("btn-collapse"),
+            iconSun: document.getElementById("icon-sun"),
+            iconMoon: document.getElementById("icon-moon"),
+            viewChannel: document.getElementById("view-channel"),
+            viewSettings: document.getElementById("view-settings"),
+            viewStats: document.getElementById("view-stats"),
+            statsTotalTok: document.getElementById("stats-total-tok"),
+            statsSplitTok: document.getElementById("stats-split-tok"),
+            statsCmdCount: document.getElementById("stats-cmd-count"),
+            statsCmdSub: document.getElementById("stats-cmd-sub"),
+            statsList: document.getElementById("stats-list"),
+            btnRegen: document.getElementById("btn-regen"),
+            agentPresence: document.getElementById("agent-presence"),
+            channelChip: document.getElementById("channel-chip"),
+            channelText: document.getElementById("channel-text"),
+            btnCopy: document.getElementById("btn-copy"),
+            telemetryLine: document.getElementById("telemetry-line"),
+            inputPort: document.getElementById("input-port"),
+            btnSavePort: document.getElementById("btn-save-port"),
+            idleIndicator: document.getElementById("idle-indicator"),
             progressContainer: document.getElementById("progress-container"),
             progressBar: document.getElementById("progress-bar"),
             progressMessage: document.getElementById("progress-message"),
-            progressStatus: document.getElementById("progress-status"),
             progressPercentage: document.getElementById("progress-percentage"),
-            modeToggle: document.querySelector(".mcp-plugin__mode"),
-            modeSun: document.querySelector(".mcp-plugin__mode-sun"),
-            modeMoon: document.querySelector(".mcp-plugin__mode-moon"),
+            btnToggleConn: document.getElementById("btn-toggle-conn"),
           };
 
           this.init();
         }
 
         init() {
-          // Event Listeners
-          this.ui.connectBtn.addEventListener("click", () => this.connect());
-          this.ui.disconnectBtn.addEventListener("click", () => this.disconnect());
-
-          // Clipboard feature using event delegation
-          this.ui.connectionStatus.addEventListener("click", (e) => {
-            if (e.target.classList.contains("mcp-plugin__channel-name")) {
-              this.copyToClipboard(`Connect to Figma, channel ${e.target.textContent}`);
+          this.ui.btnToggleConn.addEventListener("click", () => {
+            if (this.state.connected || this.state.connecting) {
+              this.disconnect();
+            } else {
+              this.connect(this.state.serverPort);
             }
           });
 
-          // Mode toggle
-          this.ui.modeToggle.addEventListener("click", () => this.toggleMode());
+          this.ui.btnCopy.addEventListener("click", () => this.copyCurrentChannel());
+          this.ui.channelChip.addEventListener("click", () => this.copyCurrentChannel());
 
-          // Figma messages
-          window.onmessage = (event) => this.handleFigmaMessage(event.data.pluginMessage);
+          this.ui.btnRegen.addEventListener("click", () => this.regenerateChannel());
+
+          this.ui.btnStats.addEventListener("click", () => {
+            this.setCardView(this.state.activeCardView === "stats" ? "channel" : "stats");
+          });
+          this.ui.btnCloseStats.addEventListener("click", () => this.setCardView("channel"));
+          this.ui.telemetryLine.addEventListener("click", () => this.setCardView("stats"));
+          this.ui.btnTopLimit.addEventListener("click", () => this.cycleTopLimit());
+          this.ui.btnResetStats.addEventListener("click", () => this.resetStats());
+          this.ui.btnStatsCommands.addEventListener("click", () => {
+            this.state.statsViewMode = "commands";
+            this.state.selectedStatsAgent = null;
+            this.renderStats();
+          });
+          this.ui.btnStatsAgents.addEventListener("click", () => {
+            this.state.statsViewMode = "agents";
+            this.state.selectedStatsAgent = null;
+            this.renderStats();
+          });
+          this.ui.btnStatsBack.addEventListener("click", () => {
+            this.state.selectedStatsAgent = null;
+            this.renderStats();
+          });
+
+          this.ui.btnSettings.addEventListener("click", () => this.toggleSettings());
+          this.ui.btnCloseSettings.addEventListener("click", () => this.toggleSettings(false));
+          this.ui.btnSavePort.addEventListener("click", () => this.savePortSettings());
+          this.ui.inputPort.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") this.savePortSettings();
+            if (e.key === "Escape") this.toggleSettings(false);
+          });
+
+          this.ui.btnTheme.addEventListener("click", () => this.toggleTheme());
+          this.ui.btnMiniChannel.addEventListener("click", () => this.copyCurrentChannel());
+          this.ui.btnCollapse.addEventListener("click", () => this.setCollapsed(!this.state.collapsed, true));
+
+          window.onmessage = (event) => {
+            if (event.data && event.data.pluginMessage) {
+              this.handleFigmaMessage(event.data.pluginMessage);
+            }
+          };
+
+          // Load persisted port & theme immediately
+          parent.postMessage({ pluginMessage: { type: "load-settings" } }, "*");
+          this.applyTheme("auto");
+          this.renderTelemetry();
         }
 
-        /**
-         * Update the connection status UI
-         */
-        updateStatus(isConnected, message) {
-          this.state.connected = isConnected;
-          this.ui.connectionStatus.innerHTML =
-            message ||
-            (isConnected
-              ? "Connected to Claude MCP server"
-              : "Not connected to Claude MCP server");
-          
-          this.ui.connectionStatus.className = `mcp-plugin__connection-status ${
-            isConnected ? "connected" : (message && message.includes("Connecting") ? "info" : "disconnected")
-          }`;
-
-          this.ui.connectBtn.disabled = isConnected;
-          this.ui.disconnectBtn.disabled = !isConnected;
+        syncWindowHeight() {
+          const height = this.state.collapsed
+            ? 44
+            : this.state.activeCardView === "stats"
+            ? 288
+            : 216;
+          parent.postMessage(
+            {
+              pluginMessage: {
+                type: "resize-ui",
+                width: 300,
+                height,
+              },
+            },
+            "*"
+          );
         }
 
-        /**
-         * Connect to WebSocket server
-         */
-        async connect(port = 3055) {
+        setCollapsed(collapsed, persist = true) {
+          this.state.collapsed = Boolean(collapsed);
+          document.body.classList.toggle("is-collapsed", this.state.collapsed);
+          this.ui.btnCollapse.title = this.state.collapsed ? "Expand window" : "Collapse window";
+          this.ui.btnCollapse.setAttribute(
+            "aria-label",
+            this.state.collapsed ? "Expand window" : "Collapse window"
+          );
+          this.syncWindowHeight();
+          if (persist) {
+            parent.postMessage(
+              { pluginMessage: { type: "update-settings", collapsed: this.state.collapsed } },
+              "*"
+            );
+          }
+        }
+
+        applyTheme(theme) {
+          this.state.theme = theme || "auto";
+          document.body.classList.remove("theme-light", "theme-dark");
+          if (this.state.theme === "light") {
+            document.body.classList.add("theme-light");
+            this.ui.iconSun.classList.add("hidden");
+            this.ui.iconMoon.classList.remove("hidden");
+          } else if (this.state.theme === "dark") {
+            document.body.classList.add("theme-dark");
+            this.ui.iconSun.classList.remove("hidden");
+            this.ui.iconMoon.classList.add("hidden");
+          } else {
+            // Auto follows Figma's --figma-color-* tokens; detect brightness roughly for icon
+            const bg = getComputedStyle(document.body).backgroundColor || "";
+            const m = bg.match(/\d+/g);
+            const isLight = m ? (Number(m[0]) + Number(m[1]) + Number(m[2])) / 3 > 128 : false;
+            this.ui.iconSun.classList.toggle("hidden", isLight);
+            this.ui.iconMoon.classList.toggle("hidden", !isLight);
+          }
+        }
+
+        toggleTheme() {
+          const currentlyDark =
+            this.state.theme === "dark" ||
+            (this.state.theme === "auto" && !this.ui.iconSun.classList.contains("hidden"));
+          const nextTheme = currentlyDark ? "light" : "dark";
+          this.applyTheme(nextTheme);
+          parent.postMessage(
+            { pluginMessage: { type: "update-settings", theme: nextTheme } },
+            "*"
+          );
+        }
+
+        setCardView(viewName) {
+          this.state.activeCardView = viewName || "channel";
+          this.ui.viewChannel.classList.toggle("hidden", this.state.activeCardView !== "channel");
+          this.ui.viewSettings.classList.toggle("hidden", this.state.activeCardView !== "settings");
+          this.ui.viewStats.classList.toggle("hidden", this.state.activeCardView !== "stats");
+          this.ui.btnSettings.classList.toggle("is-active", this.state.activeCardView === "settings");
+          this.ui.btnStats.classList.toggle("is-active", this.state.activeCardView === "stats");
+          this.syncWindowHeight();
+
+          if (this.state.activeCardView === "settings") {
+            this.ui.inputPort.value = String(this.state.serverPort);
+            this.ui.inputPort.focus();
+            this.ui.inputPort.select();
+          } else if (this.state.activeCardView === "stats") {
+            this.renderStats();
+          }
+        }
+
+        toggleSettings(forceState) {
+          const open =
+            typeof forceState === "boolean"
+              ? forceState
+              : this.state.activeCardView !== "settings";
+          this.setCardView(open ? "settings" : "channel");
+        }
+
+        estimateTokens(value) {
+          if (value === undefined || value === null) return { tokens: 1, images: 0 };
+          let images = 0;
+          let target = value;
+          if (typeof value === "object" && !Array.isArray(value) && typeof value.imageData === "string") {
+            images = 1;
+            const clone = Object.assign({}, value);
+            clone.imageData = `<image:${value.imageData.length}b>`;
+            target = clone;
+          }
+          let str = "";
           try {
+            str = typeof target === "string" ? target : JSON.stringify(target);
+          } catch (e) {
+            str = String(target);
+          }
+          return {
+            tokens: Math.max(1, Math.ceil((str || "").length / 4)),
+            images,
+          };
+        }
+
+        formatTokens(n) {
+          const num = Number(n) || 0;
+          if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
+          if (num >= 1000) return `${(num / 1000).toFixed(1)}k`;
+          return String(num);
+        }
+
+        cycleTopLimit() {
+          if (this.state.topLimit === 10) {
+            this.state.topLimit = 5;
+            this.ui.btnTopLimit.textContent = "Top 5";
+          } else if (this.state.topLimit === 5) {
+            this.state.topLimit = 0;
+            this.ui.btnTopLimit.textContent = "All";
+          } else {
+            this.state.topLimit = 10;
+            this.ui.btnTopLimit.textContent = "Top 10";
+          }
+          this.renderStats();
+        }
+
+        resetStats() {
+          this.state.commandStats.clear();
+          this.state.agentStats.clear();
+          this.state.selectedStatsAgent = null;
+          this.state.commandCount = 0;
+          this.state.totalInTokens = 0;
+          this.state.totalOutTokens = 0;
+          this.state.totalImages = 0;
+          this.state.lastCommandLabel = null;
+          this.renderStats();
+          this.renderTelemetry();
+        }
+
+        renderStats() {
+          const isAgentsMode = this.state.statsViewMode === "agents";
+          const selectedAgentName = isAgentsMode ? this.state.selectedStatsAgent : null;
+          const selectedAgent = selectedAgentName ? this.state.agentStats.get(selectedAgentName) : null;
+
+          this.ui.btnStatsCommands.classList.toggle("is-active", !isAgentsMode);
+          this.ui.btnStatsCommands.setAttribute("aria-selected", String(!isAgentsMode));
+          this.ui.btnStatsAgents.classList.toggle("is-active", isAgentsMode);
+          this.ui.btnStatsAgents.setAttribute("aria-selected", String(isAgentsMode));
+
+          if (selectedAgent) {
+            this.ui.btnStatsBack.classList.remove("hidden");
+            this.ui.btnStatsBack.textContent = `← All · ${selectedAgent.name}`;
+          } else {
+            this.ui.btnStatsBack.classList.add("hidden");
+            this.ui.btnStatsBack.textContent = "";
+          }
+
+          let kpiIn = this.state.totalInTokens;
+          let kpiOut = this.state.totalOutTokens;
+          let kpiCount = this.state.commandCount;
+          let kpiImgs = this.state.totalImages;
+          let kpiTotalMs = 0;
+          if (selectedAgent) {
+            kpiIn = selectedAgent.inTokens;
+            kpiOut = selectedAgent.outTokens;
+            kpiCount = selectedAgent.count;
+            kpiImgs = selectedAgent.images;
+            kpiTotalMs = selectedAgent.totalMs;
+          } else {
+            this.state.commandStats.forEach((v) => {
+              kpiTotalMs += v.totalMs;
+            });
+          }
+
+          const total = kpiIn + kpiOut;
+          this.ui.statsTotalTok.textContent = `~${this.formatTokens(total)} tok`;
+          this.ui.statsSplitTok.textContent = `↑${this.formatTokens(kpiIn)} in · ↓${this.formatTokens(kpiOut)} out`;
+
+          this.ui.statsCmdCount.textContent = `${kpiCount} ${kpiCount === 1 ? "cmd" : "cmds"}`;
+          if (kpiCount > 0) {
+            const avgAll = Math.round(kpiTotalMs / kpiCount);
+            const imgStr = kpiImgs > 0 ? ` · ${kpiImgs} img` : "";
+            this.ui.statsCmdSub.textContent = `avg ${avgAll}ms${imgStr}`;
+          } else {
+            this.ui.statsCmdSub.textContent = "No activity yet";
+          }
+
+          this.ui.statsList.textContent = "";
+          const showAgentsList = isAgentsMode && !selectedAgent;
+          const sourceMap = showAgentsList
+            ? this.state.agentStats
+            : selectedAgent
+            ? selectedAgent.commands
+            : this.state.commandStats;
+
+          if (sourceMap.size === 0) {
+            const empty = document.createElement("div");
+            empty.className = "stats-empty";
+
+            const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            icon.setAttribute("width", "18");
+            icon.setAttribute("height", "18");
+            icon.setAttribute("viewBox", "0 0 16 16");
+            icon.setAttribute("fill", "none");
+            icon.style.opacity = "0.55";
+            const r1 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+            r1.setAttribute("x", "2"); r1.setAttribute("y", "9"); r1.setAttribute("width", "2.8"); r1.setAttribute("height", "5"); r1.setAttribute("rx", "0.8"); r1.setAttribute("fill", "currentColor");
+            const r2 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+            r2.setAttribute("x", "6.6"); r2.setAttribute("y", "5"); r2.setAttribute("width", "2.8"); r2.setAttribute("height", "9"); r2.setAttribute("rx", "0.8"); r2.setAttribute("fill", "currentColor");
+            const r3 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+            r3.setAttribute("x", "11.2"); r3.setAttribute("y", "2"); r3.setAttribute("width", "2.8"); r3.setAttribute("height", "12"); r3.setAttribute("rx", "0.8"); r3.setAttribute("fill", "currentColor");
+            icon.appendChild(r1);
+            icon.appendChild(r2);
+            icon.appendChild(r3);
+
+            const msg = document.createElement("span");
+            msg.textContent = "Run any Figma command to track token usage";
+            empty.appendChild(icon);
+            empty.appendChild(msg);
+            this.ui.statsList.appendChild(empty);
+            return;
+          }
+
+          const sorted = Array.from(sourceMap.entries()).sort(
+            (a, b) => b[1].totalTokens - a[1].totalTokens
+          );
+          const sliced = !showAgentsList && this.state.topLimit > 0 ? sorted.slice(0, this.state.topLimit) : sorted;
+          const maxTokens = Math.max(1, sliced[0][1].totalTokens);
+
+          for (let i = 0; i < sliced.length; i++) {
+            const [key, entry] = sliced[i];
+            const row = document.createElement("div");
+            row.className = showAgentsList ? "stats-row stats-row--clickable" : "stats-row";
+            const avgMs = Math.round(entry.totalMs / Math.max(1, entry.count));
+            row.title = showAgentsList
+              ? `${entry.name}: ${entry.count}× · ↑${entry.inTokens} sent / ↓${entry.outTokens} returned · click for commands`
+              : `${key}: ${entry.count}× · ↑${entry.inTokens} sent / ↓${entry.outTokens} returned · avg ${avgMs}ms`;
+
+            if (showAgentsList) {
+              row.addEventListener("click", () => {
+                this.state.selectedStatsAgent = entry.name;
+                this.renderStats();
+              });
+            }
+
+            const main = document.createElement("div");
+            main.className = "stats-row-main";
+
+            const left = document.createElement("div");
+            left.className = "stats-left";
+
+            if (showAgentsList) {
+              const spec = this.getAgentBadgeSpec(entry.id || "generic");
+              const badge = document.createElement("span");
+              badge.className = "agent-icon-badge";
+              badge.style.background = spec.bg;
+              badge.style.color = spec.color;
+              badge.innerHTML = spec.svg;
+              left.appendChild(badge);
+            } else {
+              const rankEl = document.createElement("span");
+              rankEl.className = i === 0 ? "stats-rank stats-rank--top" : "stats-rank";
+              rankEl.textContent = String(i + 1);
+              left.appendChild(rankEl);
+            }
+
+            const nameEl = document.createElement("span");
+            nameEl.className = "stats-cmd";
+            nameEl.textContent = showAgentsList ? entry.name : key;
+
+            left.appendChild(nameEl);
+
+            const meta = document.createElement("span");
+            meta.className = "stats-meta";
+
+            const countEl = document.createElement("span");
+            countEl.className = "stats-count";
+            countEl.textContent = `×${entry.count}`;
+
+            const tokEl = document.createElement("span");
+            tokEl.className = "stats-tok";
+            tokEl.textContent = `~${this.formatTokens(entry.totalTokens)}`;
+
+            meta.appendChild(countEl);
+            meta.appendChild(tokEl);
+            main.appendChild(left);
+            main.appendChild(meta);
+
+            const track = document.createElement("div");
+            track.className = "stats-bar-track";
+            const fill = document.createElement("div");
+            fill.className = "stats-bar-fill";
+            const totalPct = Math.max(5, Math.round((entry.totalTokens / maxTokens) * 100));
+            fill.style.width = `${totalPct}%`;
+
+            const outPct = Math.round((entry.outTokens / Math.max(1, entry.totalTokens)) * 100);
+            const inPct = 100 - outPct;
+
+            const barOut = document.createElement("div");
+            barOut.className = "stats-bar-out";
+            barOut.style.width = `${outPct}%`;
+            const barIn = document.createElement("div");
+            barIn.className = "stats-bar-in";
+            barIn.style.width = `${inPct}%`;
+
+            fill.appendChild(barOut);
+            fill.appendChild(barIn);
+            track.appendChild(fill);
+
+            row.appendChild(main);
+            row.appendChild(track);
+            this.ui.statsList.appendChild(row);
+          }
+        }
+
+        savePortSettings() {
+          const parsed = Number(this.ui.inputPort.value);
+          if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+            this.ui.inputPort.focus();
+            return;
+          }
+          const portChanged = parsed !== this.state.serverPort;
+          this.state.serverPort = parsed;
+          parent.postMessage(
+            { pluginMessage: { type: "update-settings", serverPort: parsed } },
+            "*"
+          );
+          this.toggleSettings(false);
+          if (portChanged || !this.state.connected) {
+            if (this.state.socket) {
+              this.state.manualDisconnect = true;
+              try { this.state.socket.close(); } catch (e) {}
+              this.state.socket = null;
+            }
+            this.state.connected = false;
+            this.connect(parsed);
+          } else {
+            this.renderTelemetry();
+          }
+        }
+
+        updateConnectionUI(connState, pillLabel) {
+          this.ui.statusPill.setAttribute("data-state", connState);
+          this.ui.statusPillText.textContent = pillLabel;
+
+          if (connState === "connected") {
+            this.ui.btnToggleConn.textContent = "Disconnect";
+            this.ui.btnToggleConn.className = "btn btn-secondary";
+            this.ui.idleIndicator.textContent = `Idle · :${this.state.serverPort}`;
+          } else if (connState === "connecting") {
+            this.ui.btnToggleConn.textContent = "Cancel";
+            this.ui.btnToggleConn.className = "btn btn-secondary";
+            this.ui.idleIndicator.textContent = `Connecting · :${this.state.serverPort}…`;
+          } else {
+            this.ui.btnToggleConn.textContent = "Connect";
+            this.ui.btnToggleConn.className = "btn btn-primary";
+            this.ui.idleIndicator.textContent = `Ready to connect · :${this.state.serverPort}`;
+          }
+
+          this.renderChannelChip();
+        }
+
+        renderChannelChip() {
+          if (this.state.channel) {
+            this.ui.channelChip.classList.remove("is-empty");
+            this.ui.channelChip.disabled = false;
+            this.ui.channelText.textContent = this.state.channel;
+            this.ui.btnCopy.disabled = false;
+            this.ui.btnMiniChannel.textContent = this.state.channel;
+            this.ui.btnMiniChannel.disabled = false;
+          } else {
+            this.ui.channelChip.classList.add("is-empty");
+            this.ui.channelChip.disabled = true;
+            this.ui.channelText.textContent = "Waiting for channel…";
+            this.ui.btnCopy.disabled = true;
+            this.ui.btnMiniChannel.textContent = "—";
+            this.ui.btnMiniChannel.disabled = true;
+          }
+        }
+
+        renderTelemetry(overrideText, tone = "normal") {
+          this.ui.telemetryLine.classList.remove("is-error", "is-warn");
+          if (tone === "error") this.ui.telemetryLine.classList.add("is-error");
+          if (tone === "warn") this.ui.telemetryLine.classList.add("is-warn");
+
+          if (overrideText) {
+            this.ui.telemetryLine.textContent = overrideText;
+            return;
+          }
+
+          if (!this.state.connected) {
+            this.ui.telemetryLine.textContent = "Not connected";
+            return;
+          }
+
+          const inFlight = Array.from(this.state.inFlightCommands.values());
+          if (inFlight.length > 0) {
+            const active = inFlight[inFlight.length - 1];
+            this.ui.telemetryLine.textContent = `Running ${active.command}…`;
+            return;
+          }
+
+          if (this.state.commandCount > 0 && this.state.lastCommandLabel) {
+            const totalTok = this.state.totalInTokens + this.state.totalOutTokens;
+            const imgSuffix = this.state.totalImages > 0 ? ` +${this.state.totalImages}img` : "";
+            this.ui.telemetryLine.textContent = `~${this.formatTokens(totalTok)} tok${imgSuffix} · ${this.state.commandCount} cmds · ${this.state.lastCommandLabel}`;
+            this.ui.telemetryLine.title = `Estimated MCP payload tokens: ↑${this.formatTokens(this.state.totalInTokens)} sent / ↓${this.formatTokens(this.state.totalOutTokens)} returned (click for Top N)`;
+          } else {
+            this.ui.telemetryLine.textContent = "0 cmds · ~0 tok";
+            this.ui.telemetryLine.title = "Click to view Top N command token usage";
+          }
+        }
+
+        async connect(port = this.state.serverPort) {
+          try {
+            if (this.state.reconnectTimer) {
+              clearTimeout(this.state.reconnectTimer);
+              this.state.reconnectTimer = null;
+            }
+            this.state.manualDisconnect = false;
+
             if (this.state.connected && this.state.socket) {
-              this.updateStatus(true, "Already connected to server");
+              this.updateConnectionUI("connected", "Live");
               return;
             }
 
-            this.updateStatus(false, "Connecting...");
-            this.ui.connectionStatus.className = "mcp-plugin__connection-status info";
-            
-            this.state.serverPort = port;
-            this.state.socket = new WebSocket(`ws://localhost:${port}`);
+            if (this.state.socket) {
+              try { this.state.socket.close(); } catch (e) {}
+              this.state.socket = null;
+            }
 
-            this.state.socket.onopen = () => {
-              const channelName = this.generateChannelName();
-              console.log("Joining channel:", channelName);
+            this.state.serverPort = Number(port) || 3055;
+            this.state.connecting = true;
+            this.updateConnectionUI("connecting", "Connecting");
+            this.renderTelemetry(`Connecting to ws://localhost:${this.state.serverPort}…`, "warn");
+
+            const sock = new WebSocket(`ws://localhost:${this.state.serverPort}`);
+            this.state.socket = sock;
+
+            sock.onopen = () => {
+              if (this.state.socket !== sock) return;
+              this.state.reconnectAttempts = 0;
+              // Reuse existing channel across reconnects so connected agents aren't stranded
+              const channelName = this.state.channel || this.generateChannelName();
+              debugLog("Joining channel:", channelName);
               this.state.channel = channelName;
 
-              this.state.socket.send(
+              sock.send(
                 JSON.stringify({
                   type: "join",
+                  role: "plugin",
                   channel: channelName.trim(),
                 })
               );
             };
 
-            this.state.socket.onmessage = (event) => {
+            sock.onmessage = (event) => {
+              if (this.state.socket !== sock) return;
               try {
                 const data = JSON.parse(event.data);
-                console.log("Received message:", data);
+                debugLog("Received message:", data);
 
                 if (data.type === "system") {
                   if (data.message && data.message.result) {
                     this.state.connected = true;
-                    const channelName = data.channel;
-                    this.updateStatus(
-                      true,
-                      `Connected on port ${port}!<br>Copy the channel ID: <span class="mcp-plugin__channel-name" title="Click to copy">${channelName}</span>`
-                    );
+                    this.state.connecting = false;
+                    this.state.channel = data.channel || this.state.channel;
+                    this.updateConnectionUI("connected", "Live");
+                    this.renderTelemetry();
 
                     parent.postMessage(
                       {
                         pluginMessage: {
                           type: "notify",
-                          message: `Connected on port ${port}. In channel: ${channelName}`,
+                          message: `Connected on :${this.state.serverPort} · Channel: ${this.state.channel}`,
                         },
                       },
                       "*"
                     );
                   }
+                } else if (data.type === "channel_presence") {
+                  this.state.connectedAgents = Array.isArray(data.agents) ? data.agents : [];
+                  this.renderAgentPresence();
                 } else if (data.type === "error") {
-                  console.error("Error:", data.message);
-                  this.updateStatus(false, `Error: ${data.message}`);
-                  this.state.socket.close();
+                  this.state.connecting = false;
+                  this.updateConnectionUI("disconnected", "Error");
+                  this.renderTelemetry(String(data.message || "Relay error"), "error");
+                  sock.close();
                 }
 
                 this.handleSocketMessage(data);
               } catch (error) {
-                console.error("Error parsing message:", error);
+                debugLog("Error parsing message:", error);
               }
             };
 
-            this.state.socket.onclose = () => {
+            sock.onclose = () => {
+              if (this.state.socket !== sock) return;
               this.state.connected = false;
+              this.state.connecting = false;
               this.state.socket = null;
-              this.updateStatus(false, "Disconnected from server…<br>Try to reconnect clicking the button");
+              this.state.inFlightCommands.clear();
+              this.state.connectedAgents = [];
+              this.renderAgentPresence();
+
+              if (!this.state.manualDisconnect) {
+                const delayMs = Math.min(15000, 1000 * Math.pow(2, this.state.reconnectAttempts));
+                this.state.reconnectAttempts += 1;
+                const delaySec = Math.round(delayMs / 1000);
+                this.updateConnectionUI("connecting", "Retrying");
+                this.renderTelemetry(
+                  `Relay offline on :${this.state.serverPort} · Retrying in ${delaySec}s`,
+                  "warn"
+                );
+                this.state.reconnectTimer = setTimeout(() => {
+                  this.state.reconnectTimer = null;
+                  this.connect(this.state.serverPort);
+                }, delayMs);
+              } else {
+                this.updateConnectionUI("disconnected", "Offline");
+                this.renderTelemetry();
+              }
             };
 
-            this.state.socket.onerror = (error) => {
-              console.error("WebSocket error:", error);
-              this.updateStatus(false, "Connection error");
-              this.state.connected = false;
-              this.state.socket = null;
+            sock.onerror = () => {
+              // Wait for onclose to transition state cleanly without double-scheduling
             };
           } catch (error) {
-            console.error("Connection error:", error);
-            this.updateStatus(
-              false,
-              `Connection error: ${error.message || "Unknown error"}`
-            );
+            this.state.connecting = false;
+            this.updateConnectionUI("disconnected", "Error");
+            this.renderTelemetry(error.message || "Connection error", "error");
           }
         }
 
-        /**
-         * Disconnect from WebSocket server
-         */
         disconnect() {
+          this.state.manualDisconnect = true;
+          this.state.connecting = false;
+          if (this.state.reconnectTimer) {
+            clearTimeout(this.state.reconnectTimer);
+            this.state.reconnectTimer = null;
+          }
           if (this.state.socket) {
-            this.updateStatus(false, "Disconnecting...");
-            this.ui.connectionStatus.className = "mcp-plugin__connection-status info";
-            this.state.socket.close();
+            const s = this.state.socket;
             this.state.socket = null;
             this.state.connected = false;
+            try { s.close(); } catch (e) {}
           }
+          this.state.inFlightCommands.clear();
+          this.state.connectedAgents = [];
+          this.renderAgentPresence();
+          this.updateConnectionUI("disconnected", "Offline");
+          this.renderTelemetry();
         }
 
-        /**
-         * Handle messages from the WebSocket server
-         */
+        regenerateChannel() {
+          this.state.channel = this.generateChannelName();
+          this.renderChannelChip();
+          if (this.state.socket) {
+            this.state.manualDisconnect = true;
+            try { this.state.socket.close(); } catch (e) {}
+            this.state.socket = null;
+          }
+          this.state.connected = false;
+          this.connect(this.state.serverPort);
+        }
+
         async handleSocketMessage(payload) {
           const data = payload.message;
           if (!data) return;
-          console.log("handleSocketMessage", data);
+          debugLog("handleSocketMessage", data);
 
-          // If it's a response to a previous request
           if (data.id && this.state.pendingRequests.has(data.id)) {
             const { resolve, reject } = this.state.pendingRequests.get(data.id);
             this.state.pendingRequests.delete(data.id);
-
             if (data.error) reject(new Error(data.error));
             else resolve(data.result);
             return;
           }
 
-          // If it's a new command
           if (data.command) {
+            const inEst = this.estimateTokens({ command: data.command, params: data.params || {} });
+            const agent = payload.agent || { id: "generic", name: "MCP Agent" };
+            this.state.inFlightCommands.set(data.id, {
+              command: data.command,
+              startedAt: Date.now(),
+              inTokens: inEst.tokens,
+              agent,
+            });
+            this.renderTelemetry();
             try {
               parent.postMessage(
                 {
@@ -460,32 +1790,129 @@
                 "*"
               );
             } catch (error) {
+              this.finishInFlight(data.id, false, error.message || "Error executing command");
               this.sendErrorResponse(data.id, error.message || "Error executing command");
             }
           }
         }
 
-        /**
-         * Handle messages from Figma
-         */
+        finishInFlight(id, ok, payload) {
+          const info = this.state.inFlightCommands.get(id);
+          if (info) {
+            this.state.inFlightCommands.delete(id);
+            const ms = Math.max(1, Date.now() - info.startedAt);
+            const outEst = this.estimateTokens(payload);
+            const inTok = info.inTokens || 1;
+            const outTok = outEst.tokens;
+            const imgs = outEst.images || 0;
+
+            this.state.commandCount += 1;
+            this.state.totalInTokens += inTok;
+            this.state.totalOutTokens += outTok;
+            this.state.totalImages += imgs;
+            this.state.lastCommandLabel = `${info.command} (${ms}ms${ok ? "" : " err"})`;
+
+            const prev = this.state.commandStats.get(info.command) || {
+              count: 0,
+              inTokens: 0,
+              outTokens: 0,
+              totalTokens: 0,
+              totalMs: 0,
+              images: 0,
+            };
+            prev.count += 1;
+            prev.inTokens += inTok;
+            prev.outTokens += outTok;
+            prev.totalTokens += inTok + outTok;
+            prev.totalMs += ms;
+            prev.images += imgs;
+            this.state.commandStats.set(info.command, prev);
+
+            const agentKey = (info.agent && info.agent.name) || "MCP Agent";
+            const agentId = (info.agent && info.agent.id) || "generic";
+            const agPrev = this.state.agentStats.get(agentKey) || {
+              id: agentId,
+              name: agentKey,
+              count: 0,
+              inTokens: 0,
+              outTokens: 0,
+              totalTokens: 0,
+              totalMs: 0,
+              images: 0,
+              commands: new Map(),
+            };
+            agPrev.id = agentId;
+            agPrev.count += 1;
+            agPrev.inTokens += inTok;
+            agPrev.outTokens += outTok;
+            agPrev.totalTokens += inTok + outTok;
+            agPrev.totalMs += ms;
+            agPrev.images += imgs;
+
+            const agCmd = agPrev.commands.get(info.command) || {
+              count: 0,
+              inTokens: 0,
+              outTokens: 0,
+              totalTokens: 0,
+              totalMs: 0,
+              images: 0,
+            };
+            agCmd.count += 1;
+            agCmd.inTokens += inTok;
+            agCmd.outTokens += outTok;
+            agCmd.totalTokens += inTok + outTok;
+            agCmd.totalMs += ms;
+            agCmd.images += imgs;
+            agPrev.commands.set(info.command, agCmd);
+            this.state.agentStats.set(agentKey, agPrev);
+          }
+          this.renderTelemetry();
+          if (this.state.activeCardView === "stats") {
+            this.renderStats();
+          }
+        }
+
         handleFigmaMessage(message) {
           if (!message) return;
-          console.log("Received message from plugin:", message);
+          debugLog("Received message from plugin:", message);
 
           switch (message.type) {
-            case "connection-status":
-              this.updateStatus(message.connected, message.message);
+            case "settings-loaded": {
+              this.state.settingsLoaded = true;
+              const s = message.settings || {};
+              const savedPort = s.serverPort ? Number(s.serverPort) : 3055;
+              const prevPort = this.state.serverPort;
+              this.state.serverPort = savedPort;
+              this.ui.inputPort.value = String(savedPort);
+              if (s.theme) this.applyTheme(s.theme);
+              if (typeof s.collapsed === "boolean") this.setCollapsed(s.collapsed, false);
+              this.renderTelemetry();
+
+              if (this.state.pendingAutoConnect) {
+                this.state.pendingAutoConnect = false;
+                this.connect(this.state.serverPort);
+              } else if ((this.state.connected || this.state.connecting) && prevPort !== savedPort) {
+                this.disconnect();
+                this.connect(savedPort);
+              }
               break;
+            }
             case "auto-connect":
-              this.connect();
+              if (this.state.settingsLoaded) {
+                this.connect(this.state.serverPort);
+              } else {
+                this.state.pendingAutoConnect = true;
+              }
               break;
             case "auto-disconnect":
               this.disconnect();
               break;
             case "command-result":
+              this.finishInFlight(message.id, true, message.result);
               this.sendSuccessResponse(message.id, message.result);
               break;
             case "command-error":
+              this.finishInFlight(message.id, false, message.error);
               this.sendErrorResponse(message.id, message.error);
               break;
             case "command_progress":
@@ -495,9 +1922,6 @@
           }
         }
 
-        /**
-         * Send success response to server
-         */
         sendSuccessResponse(id, result) {
           if (!this.state.connected || !this.state.socket) return;
           this.state.socket.send(
@@ -510,9 +1934,6 @@
           );
         }
 
-        /**
-         * Send error response to server
-         */
         sendErrorResponse(id, errorMessage) {
           if (!this.state.connected || !this.state.socket) return;
           this.state.socket.send(
@@ -525,32 +1946,29 @@
           );
         }
 
-        /**
-         * Update Progress UI
-         */
         updateProgress(data) {
+          if (this.state.progressHideTimer) {
+            clearTimeout(this.state.progressHideTimer);
+            this.state.progressHideTimer = null;
+          }
+          this.ui.idleIndicator.classList.add("hidden");
           this.ui.progressContainer.classList.remove("hidden");
-          const progress = data.progress || 0;
+
+          const progress = Math.max(0, Math.min(100, Number(data.progress || 0)));
           this.ui.progressBar.style.width = `${progress}%`;
           this.ui.progressPercentage.textContent = `${progress}%`;
-          this.ui.progressMessage.textContent = data.message || "Operation in progress";
+          this.ui.progressPercentage.classList.toggle("is-error", data.status === "error");
+          this.ui.progressMessage.textContent = data.message || "Working…";
 
-          if (data.status === 'started' || data.status === 'in_progress') {
-            this.ui.progressStatus.textContent = data.status === 'started' ? "Started" : "In Progress";
-            this.ui.progressStatus.className = "";
-          } else if (data.status === 'completed') {
-            this.ui.progressStatus.textContent = "Completed";
-            this.ui.progressStatus.className = "operation-complete";
-            setTimeout(() => this.ui.progressContainer.classList.add("hidden"), 5000);
-          } else if (data.status === 'error') {
-            this.ui.progressStatus.textContent = "Error";
-            this.ui.progressStatus.className = "operation-error";
+          if (data.status === "completed") {
+            this.state.progressHideTimer = setTimeout(() => {
+              this.ui.progressContainer.classList.add("hidden");
+              this.ui.idleIndicator.classList.remove("hidden");
+              this.state.progressHideTimer = null;
+            }, 3000);
           }
         }
 
-        /**
-         * Relay progress update to server
-         */
         sendProgressUpdate(data) {
           if (!this.state.connected || !this.state.socket) return;
           this.state.socket.send(
@@ -561,26 +1979,27 @@
               message: {
                 id: data.commandId,
                 type: "progress_update",
-                data: data
-              }
+                data,
+              },
             })
           );
         }
 
-        /**
-         * Copy text to clipboard and notify
-         */
+        async copyCurrentChannel() {
+          if (!this.state.channel) return;
+          await this.copyToClipboard(`Connect to Figma, channel ${this.state.channel}`);
+        }
+
         async copyToClipboard(text) {
+          let copied = false;
           try {
-            // Try modern API first
             if (navigator.clipboard && navigator.clipboard.writeText) {
               await navigator.clipboard.writeText(text);
-              this.notifyCopied(text);
-            } else {
-              throw new Error("Clipboard API not available");
+              copied = true;
             }
-          } catch (err) {
-            // Fallback to execCommand('copy')
+          } catch (err) {}
+
+          if (!copied) {
             try {
               const textArea = document.createElement("textarea");
               textArea.value = text;
@@ -590,51 +2009,267 @@
               document.body.appendChild(textArea);
               textArea.focus();
               textArea.select();
-              const successful = document.execCommand('copy');
+              copied = document.execCommand("copy");
               document.body.removeChild(textArea);
-              if (successful) {
-                this.notifyCopied(text);
-              } else {
-                throw new Error("execCommand('copy') failed");
-              }
             } catch (fallbackErr) {
-              console.error("All copy methods failed:", fallbackErr);
+              debugLog("Copy failed:", fallbackErr);
             }
           }
-        }
 
-        /**
-         * Toggle between dark and light mode
-         */
-        toggleMode() {
-          const isDark = document.body.classList.toggle("dark");
-          
-          if (isDark) {
-            this.ui.modeSun.classList.remove("hidden");
-            this.ui.modeMoon.classList.add("hidden");
-          } else {
-            this.ui.modeSun.classList.add("hidden");
-            this.ui.modeMoon.classList.remove("hidden");
+          if (copied) {
+            this.showCopiedFeedback();
+            parent.postMessage(
+              { pluginMessage: { type: "notify", message: `Copied channel: ${this.state.channel}` } },
+              "*"
+            );
           }
         }
 
-        /**
-         * Notify Figma about clipboard success
-         */
-        notifyCopied(text) {
-          parent.postMessage({
-            pluginMessage: {
-              type: "notify",
-              message: `Channel ID copied: ${text}`,
-            },
-          }, "*");
+        showCopiedFeedback() {
+          if (this.state.copyResetTimer) {
+            clearTimeout(this.state.copyResetTimer);
+          }
+          this.ui.btnCopy.textContent = "Copied ✓";
+          this.ui.btnCopy.classList.add("is-copied");
+          this.ui.btnMiniChannel.textContent = "Copied ✓";
+          this.ui.btnMiniChannel.classList.add("is-copied");
+          this.state.copyResetTimer = setTimeout(() => {
+            this.ui.btnCopy.textContent = "Copy";
+            this.ui.btnCopy.classList.remove("is-copied");
+            this.ui.btnMiniChannel.textContent = this.state.channel || "—";
+            this.ui.btnMiniChannel.classList.remove("is-copied");
+            this.state.copyResetTimer = null;
+          }, 1500);
         }
 
-        /**
-         * Utils
-         */
-        generateId() {
-          return Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
+        getAgentBadgeSpec(agentId) {
+          switch (agentId) {
+            case "antigravity": {
+              const gid = `ag-grad-${++this.state.svgUid}`;
+              return {
+                bg: "#FFFFFF",
+                color: "#1A73E8",
+                svg: `<svg width="10" height="10" viewBox="0 0 600 600" fill="none"><defs><linearGradient id="${gid}" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#3186FF"/><stop offset="35%" stop-color="#00B95C"/><stop offset="70%" stop-color="#FBBC04"/><stop offset="100%" stop-color="#FC413D"/></linearGradient></defs><path fill="url(#${gid})" d="M543.8 563.8c33.5 25.1 83.7 8.4 37.7-37.7-138.2-134-108.9-502.5-280.6-502.5S158.5 392.1 20.4 526.1C-30 576.4 24.6 589 58 563.8c129.8-88 121.4-242.9 242.8-242.9s113 155 242.9 242.9"/></svg>`,
+              };
+            }
+            case "claude":
+              return {
+                bg: "#D97757",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>',
+              };
+            case "cursor":
+              return {
+                bg: "#111827",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23"/></svg>',
+              };
+            case "copilot":
+              return {
+                bg: "#18181B",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M23.922 16.997C23.061 18.492 18.063 22.02 12 22.02 5.937 22.02.939 18.492.078 16.997A.641.641 0 0 1 0 16.741v-2.869a.883.883 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.098 10.098 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952C7.255 2.937 9.248 1.98 11.978 1.98c2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.841.841 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256Zm-11.75-5.992h-.344a4.359 4.359 0 0 1-.355.508c-.77.947-1.918 1.492-3.508 1.492-1.725 0-2.989-.359-3.782-1.259a2.137 2.137 0 0 1-.085-.104L4 11.746v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.359 4.359 0 0 1-.355-.508Zm2.328 3.25c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm-5 0c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm3.313-6.185c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z"/></svg>',
+              };
+            case "codex":
+              return {
+                bg: "#111827",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M22.282 9.821a6 6 0 0 0-.516-4.91a6.05 6.05 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a6 6 0 0 0-3.998 2.9a6.05 6.05 0 0 0 .743 7.097a5.98 5.98 0 0 0 .51 4.911a6.05 6.05 0 0 0 6.515 2.9A6 6 0 0 0 13.26 24a6.06 6.06 0 0 0 5.772-4.206a6 6 0 0 0 3.997-2.9a6.06 6.06 0 0 0-.747-7.073M13.26 22.43a4.48 4.48 0 0 1-2.876-1.04l.141-.081l4.779-2.758a.8.8 0 0 0 .392-.681v-6.737l2.02 1.168a.07.07 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494M3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085l4.783 2.759a.77.77 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646M2.34 7.896a4.5 4.5 0 0 1 2.366-1.973V11.6a.77.77 0 0 0 .388.677l5.815 3.354l-2.02 1.168a.08.08 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.08.08 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667m2.01-3.023l-.141-.085l-4.774-2.782a.78.78 0 0 0-.785 0L9.409 9.23V6.897a.07.07 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.8.8 0 0 0-.393.681zm1.097-2.365l2.602-1.5l2.607 1.5v2.999l-2.597 1.5l-2.607-1.5Z"/></svg>',
+              };
+            case "windsurf":
+              return {
+                bg: "#0B100F",
+                color: "#00E5C0",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M23.55 5.067c-1.2038-.002-2.1806.973-2.1806 2.1765v4.8676c0 .972-.8035 1.7594-1.7597 1.7594-.568 0-1.1352-.286-1.4718-.7659l-4.9713-7.1003c-.4125-.5896-1.0837-.941-1.8103-.941-1.1334 0-2.1533.9635-2.1533 2.153v4.8957c0 .972-.7969 1.7594-1.7596 1.7594-.57 0-1.1363-.286-1.4728-.7658L.4076 5.1598C.2822 4.9798 0 5.0688 0 5.2882v4.2452c0 .2147.0656.4228.1884.599l5.4748 7.8183c.3234.462.8006.8052 1.3509.9298 1.3771.313 2.6446-.747 2.6446-2.0977v-4.893c0-.972.7875-1.7593 1.7596-1.7593h.003a1.798 1.798 0 0 1 1.4718.7658l4.9723 7.0994c.4135.5905 1.05.941 1.8093.941 1.1587 0 2.1515-.9645 2.1515-2.153v-4.8948c0-.972.7875-1.7594 1.7596-1.7594h.194a.22.22 0 0 0 .2204-.2202v-4.622a.22.22 0 0 0-.2203-.2203Z"/></svg>',
+              };
+            case "cline":
+              return {
+                bg: "#18181B",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="m23.365 13.556-1.442-2.895V8.994c0-2.764-2.218-5.002-4.954-5.002h-2.464c.178-.367.276-.779.276-1.213A2.77 2.77 0 0 0 12.018 0a2.77 2.77 0 0 0-2.763 2.779c0 .434.098.846.276 1.213H7.067c-2.736 0-4.954 2.238-4.954 5.002v1.667L.64 13.549c-.149.29-.149.636 0 .927l1.472 2.855v1.667C2.113 21.762 4.33 24 7.067 24h9.902c2.736 0 4.954-2.238 4.954-5.002V17.33l1.44-2.865c.143-.286.143-.622.002-.91m-12.854 2.36a2.27 2.27 0 0 1-2.261 2.273 2.27 2.27 0 0 1-2.261-2.273v-4.042A2.27 2.27 0 0 1 8.249 9.6a2.267 2.267 0 0 1 2.262 2.274zm7.285 0a2.27 2.27 0 0 1-2.26 2.273 2.27 2.27 0 0 1-2.262-2.273v-4.042A2.267 2.267 0 0 1 15.535 9.6a2.267 2.267 0 0 1 2.261 2.274z"/></svg>',
+              };
+            case "roocode":
+              return {
+                bg: "#6D28D9",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" fill-rule="evenodd" d="M20.113 5.5l-.442 1.557a.157.157 0 01-.196.106l-7.414-2.157a.16.16 0 00-.143.028l-7.342 5.74a.159.159 0 01-.074.032l-4.37.656a.154.154 0 00-.132.162l.02.245c.005.078.071.14.152.141l5.074.128.058.002 3.75-1.953a.16.16 0 01.164.01l2.657 1.847a.152.152 0 01.066.125l-.023 2.45c0 .032.01.063.028.089l3.737 5.227c.03.04.077.065.129.065h1.182a.153.153 0 00.14-.224l-2.664-4.919a.15.15 0 01.005-.152l1.389-2.169a.156.156 0 01.062-.055l4.965-2.456a.16.16 0 01.158.01l1.418.921a.16.16 0 00.087.026h1.289c.125 0 .2-.136.13-.237l-3.578-5.29c-.074-.109-.246-.082-.282.044z"/></svg>',
+              };
+            case "deepseek":
+              return {
+                bg: "#4D6BFE",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"/></svg>',
+              };
+            case "grok":
+              return {
+                bg: "#000000",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" fill-rule="evenodd" d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"/></svg>',
+              };
+            case "gemini":
+              return {
+                bg: "#4285F4",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></svg>',
+              };
+            case "zed":
+              return {
+                bg: "#084CCF",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M2.25 1.5a.75.75 0 0 0-.75.75v16.5H0V2.25A2.25 2.25 0 0 1 2.25 0h20.095c1.002 0 1.504 1.212.795 1.92L10.764 14.298h3.486V12.75h1.5v1.922a1.125 1.125 0 0 1-1.125 1.125H9.264l-2.578 2.578h11.689V9h1.5v9.375a1.5 1.5 0 0 1-1.5 1.5H5.185L2.562 22.5H21.75a.75.75 0 0 0 .75-.75V5.25H24v16.5A2.25 2.25 0 0 1 21.75 24H1.655C.653 24 .151 22.788.86 22.08L13.19 9.75H9.75v1.5h-1.5V9.375A1.125 1.125 0 0 1 9.375 8.25h5.314l2.625-2.625H5.625V15h-1.5V5.625a1.5 1.5 0 0 1 1.5-1.5h13.19L21.438 1.5z"/></svg>',
+              };
+            case "perplexity":
+              return {
+                bg: "#1FB8CD",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M22.3977 7.0896h-2.3106V.0676l-7.5094 6.3542V.1577h-1.1554v6.1966L4.4904 0v7.0896H1.6023v10.3976h2.8882V24l6.932-6.3591v6.2005h1.1554v-6.0469l6.9318 6.1807v-6.4879h2.8882V7.0896zm-3.4657-4.531v4.531h-5.355l5.355-4.531zm-13.2862.0676 4.8691 4.4634H5.6458V2.6262zM2.7576 16.332V8.245h7.8476l-6.1149 6.1147v1.9723H2.7576zm2.8882 5.0404v-3.8852h.0001v-2.6488l5.7763-5.7764v7.0111l-5.7764 5.2993zm12.7086.0248-5.7766-5.1509V9.0618l5.7766 5.7766v6.5588zm2.8882-5.0652h-1.733v-1.9723L13.3948 8.245h7.8478v8.087z"/></svg>',
+              };
+            case "raycast":
+              return {
+                bg: "#FF6363",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M6.004 15.492v2.504L0 11.992l1.258-1.249Zm2.504 2.504H6.004L12.008 24l1.253-1.253zm14.24-4.747L24 11.997 12.003 0 10.75 1.251 15.491 6h-2.865L9.317 2.692 8.065 3.944l2.06 2.06H8.691v9.31H18v-1.432l2.06 2.06 1.252-1.252-3.312-3.32V8.506ZM6.63 5.372 5.38 6.625l1.342 1.343 1.251-1.253Zm10.655 10.655-1.247 1.251 1.342 1.343 1.253-1.251zM3.944 8.059 2.692 9.31l3.312 3.314v-2.506zm9.936 9.937h-2.504l3.314 3.312 1.25-1.252z"/></svg>',
+              };
+            case "jetbrains":
+              return {
+                bg: "#111827",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M2.345 23.997A2.347 2.347 0 0 1 0 21.652V10.988C0 9.665.535 8.37 1.473 7.433l5.965-5.961A5.01 5.01 0 0 1 10.989 0h10.666A2.347 2.347 0 0 1 24 2.345v10.664a5.056 5.056 0 0 1-1.473 3.554l-5.965 5.965A5.017 5.017 0 0 1 13.007 24v-.003H2.345Zm8.969-6.854H5.486v1.371h5.828v-1.371ZM3.963 6.514h13.523v13.519l4.257-4.257a3.936 3.936 0 0 0 1.146-2.767V2.345c0-.678-.552-1.234-1.234-1.234H10.989a3.897 3.897 0 0 0-2.767 1.145L3.963 6.514Zm-.192.192L2.256 8.22a3.944 3.944 0 0 0-1.145 2.768v10.664c0 .678.552 1.234 1.234 1.234h10.666a3.9 3.9 0 0 0 2.767-1.146l1.512-1.511H3.771V6.706Z"/></svg>',
+              };
+            case "ollama":
+              return {
+                bg: "#FFFFFF",
+                color: "#111827",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M16.361 10.26a.894.894 0 0 0-.558.47l-.072.148.001.207c0 .193.004.217.059.353.076.193.152.312.291.448.24.238.51.3.872.205a.86.86 0 0 0 .517-.436.752.752 0 0 0 .08-.498c-.064-.453-.33-.782-.724-.897a1.06 1.06 0 0 0-.466 0zm-9.203.005c-.305.096-.533.32-.65.639a1.187 1.187 0 0 0-.06.52c.057.309.31.59.598.667.362.095.632.033.872-.205.14-.136.215-.255.291-.448.055-.136.059-.16.059-.353l.001-.207-.072-.148a.894.894 0 0 0-.565-.472 1.02 1.02 0 0 0-.474.007Zm4.184 2c-.131.071-.223.25-.195.383.031.143.157.288.353.407.105.063.112.072.117.136.004.038-.01.146-.029.243-.02.094-.036.194-.036.222.002.074.07.195.143.253.064.052.076.054.255.059.164.005.198.001.264-.03.169-.082.212-.234.15-.525-.052-.243-.042-.28.087-.355.137-.08.281-.219.324-.314a.365.365 0 0 0-.175-.48.394.394 0 0 0-.181-.033c-.126 0-.207.03-.355.124l-.085.053-.053-.032c-.219-.13-.259-.145-.391-.143a.396.396 0 0 0-.193.032zm.39-2.195c-.373.036-.475.05-.654.086-.291.06-.68.195-.951.328-.94.46-1.589 1.226-1.787 2.114-.04.176-.045.234-.045.53 0 .294.005.357.043.524.264 1.16 1.332 2.017 2.714 2.173.3.033 1.596.033 1.896 0 1.11-.125 2.064-.727 2.493-1.571.114-.226.169-.372.22-.602.039-.167.044-.23.044-.523 0-.297-.005-.355-.045-.531-.288-1.29-1.539-2.304-3.072-2.497a6.873 6.873 0 0 0-.855-.031zm.645.937a3.283 3.283 0 0 1 1.44.514c.223.148.537.458.671.662.166.251.26.508.303.82.02.143.01.251-.043.482-.08.345-.332.705-.672.957a3.115 3.115 0 0 1-.689.348c-.382.122-.632.144-1.525.138-.582-.006-.686-.01-.853-.042-.57-.107-1.022-.334-1.35-.68-.264-.28-.385-.535-.45-.946-.03-.192.025-.509.137-.776.136-.326.488-.73.836-.963.403-.269.934-.46 1.422-.512.187-.02.586-.02.773-.002zm-5.503-11a1.653 1.653 0 0 0-.683.298C5.617.74 5.173 1.666 4.985 2.819c-.07.436-.119 1.04-.119 1.503 0 .544.064 1.24.155 1.721.02.107.031.202.023.208a8.12 8.12 0 0 1-.187.152 5.324 5.324 0 0 0-.949 1.02 5.49 5.49 0 0 0-.94 2.339 6.625 6.625 0 0 0-.023 1.357c.091.78.325 1.438.727 2.04l.13.195-.037.064c-.269.452-.498 1.105-.605 1.732-.084.496-.095.629-.095 1.294 0 .67.009.803.088 1.266.095.555.288 1.143.503 1.534.071.128.243.393.264.407.007.003-.014.067-.046.141a7.405 7.405 0 0 0-.548 1.873c-.062.417-.071.552-.071.991 0 .56.031.832.148 1.279L3.42 24h1.478l-.05-.091c-.297-.552-.325-1.575-.068-2.597.117-.472.25-.819.498-1.296l.148-.29v-.177c0-.165-.003-.184-.057-.293a.915.915 0 0 0-.194-.25 1.74 1.74 0 0 1-.385-.543c-.424-.92-.506-2.286-.208-3.451.124-.486.329-.918.544-1.154a.787.787 0 0 0 .223-.531c0-.195-.07-.355-.224-.522a3.136 3.136 0 0 1-.817-1.729c-.14-.96.114-2.005.69-2.834.563-.814 1.353-1.336 2.237-1.475.199-.033.57-.028.776.01.226.04.367.028.512-.041.179-.085.268-.19.374-.431.093-.215.165-.333.36-.576.234-.29.46-.489.822-.729.413-.27.884-.467 1.352-.561.17-.035.25-.04.569-.04.319 0 .398.005.569.04a4.07 4.07 0 0 1 1.914.997c.117.109.398.457.488.602.034.057.095.177.132.267.105.241.195.346.374.43.14.068.286.082.503.045.343-.058.607-.053.943.016 1.144.23 2.14 1.173 2.581 2.437.385 1.108.276 2.267-.296 3.153-.097.15-.193.27-.333.419-.301.322-.301.722-.001 1.053.493.539.801 1.866.708 3.036-.062.772-.26 1.463-.533 1.854a2.096 2.096 0 0 1-.224.258.916.916 0 0 0-.194.25c-.054.109-.057.128-.057.293v.178l.148.29c.248.476.38.823.498 1.295.253 1.008.231 2.01-.059 2.581a.845.845 0 0 0-.044.098c0 .006.329.009.732.009h.73l.02-.074.036-.134c.019-.076.057-.3.088-.516.029-.217.029-1.016 0-1.258-.11-.875-.295-1.57-.597-2.226-.032-.074-.053-.138-.046-.141.008-.005.057-.074.108-.152.376-.569.607-1.284.724-2.228.031-.26.031-1.378 0-1.628-.083-.645-.182-1.082-.348-1.525a6.083 6.083 0 0 0-.329-.7l-.038-.064.131-.194c.402-.604.636-1.262.727-2.04a6.625 6.625 0 0 0-.024-1.358 5.512 5.512 0 0 0-.939-2.339 5.325 5.325 0 0 0-.95-1.02 8.097 8.097 0 0 1-.186-.152.692.692 0 0 1 .023-.208c.208-1.087.201-2.443-.017-3.503-.19-.924-.535-1.658-.98-2.082-.354-.338-.716-.482-1.15-.455-.996.059-1.8 1.205-2.116 3.01a6.805 6.805 0 0 0-.097.726c0 .036-.007.066-.015.066a.96.96 0 0 1-.149-.078A4.857 4.857 0 0 0 12 3.03c-.832 0-1.687.243-2.456.698a.958.958 0 0 1-.148.078c-.008 0-.015-.03-.015-.066a6.71 6.71 0 0 0-.097-.725C8.997 1.392 8.337.319 7.46.048a2.096 2.096 0 0 0-.585-.041Zm.293 1.402c.248.197.523.759.682 1.388.03.113.06.244.069.292.007.047.026.152.041.233.067.365.098.76.102 1.24l.002.475-.12.175-.118.178h-.278c-.324 0-.646.041-.954.124l-.238.06c-.033.007-.038-.003-.057-.144a8.438 8.438 0 0 1 .016-2.323c.124-.788.413-1.501.696-1.711.067-.05.079-.049.157.013zm9.825-.012c.17.126.358.46.498.888.28.854.36 2.028.212 3.145-.019.14-.024.151-.057.144l-.238-.06a3.693 3.693 0 0 0-.954-.124h-.278l-.119-.178-.119-.175.002-.474c.004-.669.066-1.19.214-1.772.157-.623.434-1.185.68-1.382.078-.062.09-.063.159-.012z"/></svg>',
+              };
+            case "lmstudio":
+              return {
+                bg: "#4338CA",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M14.025 0c3.492 0 5.237 0 6.571.68a6.24 6.24 0 0 1 2.725 2.724C24 4.738 24 6.484 24 9.975v4.05c0 3.492 0 5.237-.68 6.571a6.24 6.24 0 0 1-2.724 2.725c-1.334.679-3.08.679-6.571.679h-4.05c-3.492 0-5.237 0-6.571-.68A6.24 6.24 0 0 1 .68 20.597C0 19.262 0 17.516 0 14.025v-4.05c0-3.492 0-5.237.68-6.571A6.23 6.23 0 0 1 3.404.68C4.738 0 6.484 0 9.975 0zM7.688 16.313a1.313 1.313 0 0 0 0 2.625h11.625a1.313 1.313 0 0 0 0-2.625zm-3-3.75a1.313 1.313 0 0 0 0 2.624h11.625a1.313 1.313 0 0 0 0-2.624zm3-3.75a1.313 1.313 0 0 0 0 2.624h11.625a1.313 1.313 0 0 0 0-2.624zm-3-3.75a1.313 1.313 0 0 0 0 2.625h11.625a1.313 1.313 0 0 0 0-2.625z"/></svg>',
+              };
+            case "warp":
+              return {
+                bg: "#01A4FF",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M12.035 2.723h9.253A2.712 2.712 0 0 1 24 5.435v10.529a2.712 2.712 0 0 1-2.712 2.713H8.047Zm-1.681 2.6L6.766 19.677h5.598l-.399 1.6H2.712A2.712 2.712 0 0 1 0 18.565V8.036a2.712 2.712 0 0 1 2.712-2.712Z"/></svg>',
+              };
+            case "trae":
+              return {
+                bg: "#0B100F",
+                color: "#32F08C",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M24 20.5H3.5V17H0V3.5h24ZM3.5 17h17V7h-17Zm8.5-5-2.5 2.5L7 12l2.5-2.5Zm7 0-2.5 2.5L14 12l2.5-2.5z"/></svg>',
+              };
+            case "opencode":
+              return {
+                bg: "#111827",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M22 24H2V0h20zM17 4.8H7v14.4h10z"/></svg>',
+              };
+            case "kiro":
+              return {
+                bg: "#6D28D9",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z"/></svg>',
+              };
+            case "goose":
+              return {
+                bg: "#111827",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M21.595 23.61c1.167-.254 2.405-.944 2.405-.944l-2.167-1.784a12.124 12.124 0 01-2.695-3.131 12.127 12.127 0 00-3.97-4.049l-.794-.462a1.115 1.115 0 01-.488-.815.844.844 0 01.154-.575c.413-.582 2.548-3.115 2.94-3.44.503-.416 1.065-.762 1.586-1.159.074-.056.148-.112.221-.17.003-.002.007-.004.009-.007.167-.131.325-.272.45-.438.453-.524.563-.988.59-1.193-.061-.197-.244-.639-.753-1.148.319.02.705.272 1.056.569.235-.376.481-.773.727-1.171.165-.266-.08-.465-.086-.471h-.001V3.22c-.007-.007-.206-.25-.471-.086-.567.35-1.134.702-1.639 1.021 0 0-.597-.012-1.305.599a2.464 2.464 0 00-.438.45l-.007.009c-.058.072-.114.147-.17.221-.397.521-.743 1.083-1.16 1.587-.323.391-2.857 2.526-3.44 2.94a.842.842 0 01-.574.153 1.115 1.115 0 01-.815-.488l-.462-.794a12.123 12.123 0 00-4.049-3.97 12.133 12.133 0 01-3.13-2.695L1.332 0S.643 1.238.39 2.405c.352.428 1.27 1.49 2.34 2.302C1.58 4.167.73 3.75.06 3.4c-.103.765-.063 1.92.043 2.816.726.317 1.961.806 3.219 1.066-1.006.236-2.11.278-2.961.262.15.554.358 1.119.64 1.688.119.263.25.52.39.77.452.125 2.222.383 3.164.171l-2.51.897a27.776 27.776 0 002.544 2.726c2.031-1.092 2.494-1.241 4.018-2.238-2.467 2.008-3.108 2.828-3.8 3.67l-.483.678c-.25.351-.469.725-.65 1.117-.61 1.31-1.47 4.1-1.47 4.1-.154.486.202.842.674.674 0 0 2.79-.861 4.1-1.47.392-.182.766-.4 1.118-.65l.677-.483c.227-.187.453-.37.701-.586 0 0 1.705 2.02 3.458 3.349l.896-2.511c-.211.942.046 2.712.17 3.163.252.142.509.272.772.392.569.28 1.134.49 1.688.64-.016-.853.026-1.956.261-2.962.26 1.258.75 2.493 1.067 3.219.895.106 2.051.146 2.816.043a73.87 73.87 0 01-1.308-2.67c.811 1.07 1.874 1.988 2.302 2.34h-.001z"/></svg>',
+              };
+            case "qwen":
+              return {
+                bg: "#082DFF",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M19.92 2.826h-5.906c0-.251-.065-.503-.195-.727l-.791-1.37A1.454 1.454 0 0 0 11.768 0h-1.58a1.454 1.454 0 0 0-1.26.727L6.506 4.92a1.454 1.454 0 0 0 0 1.455l.791 1.37a1.454 1.454 0 0 0 1.26.727h11.361a1.454 1.454 0 0 0 1.26-.727l.791-1.37a1.454 1.454 0 0 0 0-1.455l-.791-1.37a1.454 1.454 0 0 0-1.26-.727ZM.398 9.906l2.952 5.115a1.454 1.454 0 0 0-.533.533l-.791 1.37a1.454 1.454 0 0 0 0 1.455l.791 1.37a1.454 1.454 0 0 0 1.26.727h4.84a1.454 1.454 0 0 0 1.26-.727l.791-1.37a1.454 1.454 0 0 0 0-1.455L5.287 7.085a1.454 1.454 0 0 0-1.26-.727h-1.58a1.454 1.454 0 0 0-1.26.727l-.791 1.37a1.454 1.454 0 0 0 0 1.455Zm15.894 13.368 2.952-5.115c.218.126.467.195.727.195h1.58a1.454 1.454 0 0 0 1.26-.727l.791-1.37a1.454 1.454 0 0 0 0-1.455L21.18 10.61a1.454 1.454 0 0 0-1.26-.727h-1.58a1.454 1.454 0 0 0-1.26.727l-5.681 9.839a1.454 1.454 0 0 0 0 1.455l.791 1.37a1.454 1.454 0 0 0 1.26.726h1.58a1.454 1.454 0 0 0 1.26-.726Z"/></svg>',
+              };
+            case "mistral":
+              return {
+                bg: "#FA520F",
+                color: "#FFFFFF",
+                svg: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z"/></svg>',
+              };
+            default:
+              return {
+                bg: "#64748B",
+                color: "#FFFFFF",
+                svg: '<svg width="8" height="8" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3.2" fill="currentColor"/></svg>',
+              };
+          }
+        }
+
+        renderAgentPresence() {
+          const el = this.ui.agentPresence;
+          if (!el) return;
+
+          if (!this.state.connected) {
+            el.classList.add("hidden");
+            el.innerHTML = "";
+            return;
+          }
+
+          el.classList.remove("hidden");
+          const agents = this.state.connectedAgents || [];
+
+          if (agents.length === 0) {
+            el.classList.add("is-empty");
+            el.innerHTML = '<span class="agent-presence-label">No agents</span>';
+            el.title = "Waiting for an AI agent to join this channel";
+            return;
+          }
+
+          el.classList.remove("is-empty");
+
+          // Group by agent name/id for tooltip & icon deduplication
+          const uniqueTypes = [];
+          const seenIds = new Set();
+          const countsByName = new Map();
+
+          for (const ag of agents) {
+            const id = ag.id || "generic";
+            const name = ag.name || "MCP Agent";
+            if (!seenIds.has(id)) {
+              seenIds.add(id);
+              uniqueTypes.push({ id, name });
+            }
+            countsByName.set(name, (countsByName.get(name) || 0) + 1);
+          }
+
+          const iconsWrap = document.createElement("span");
+          iconsWrap.className = "agent-icons";
+          for (const item of uniqueTypes.slice(0, 4)) {
+            const spec = this.getAgentBadgeSpec(item.id);
+            const badge = document.createElement("span");
+            badge.className = "agent-icon-badge";
+            badge.style.background = spec.bg;
+            badge.style.color = spec.color;
+            badge.innerHTML = spec.svg;
+            iconsWrap.appendChild(badge);
+          }
+
+          const labelEl = document.createElement("span");
+          labelEl.className = "agent-presence-label";
+
+          if (agents.length === 1) {
+            const single = agents[0];
+            labelEl.textContent = single.name || "MCP Agent";
+            const metaParts = [single.name || "MCP Agent"];
+            if (single.version) metaParts.push(`v${single.version}`);
+            if (single.pid) metaParts.push(`PID ${single.pid}`);
+            el.title = `Connected: ${metaParts.join(" · ")}`;
+          } else {
+            labelEl.textContent = `${agents.length} sessions`;
+            const lines = [`${agents.length} sessions connected`];
+            for (const [name, count] of countsByName.entries()) {
+              lines.push(`• ${name} (${count})`);
+            }
+            el.title = lines.join("\n");
+          }
+
+          el.innerHTML = "";
+          el.appendChild(iconsWrap);
+          el.appendChild(labelEl);
         }
 
         generateChannelName() {
@@ -645,7 +2280,6 @@
         }
       }
 
-      // Initialize the plugin
       const plugin = new ClaudeMCPPlugin();
     </script>
   </body>

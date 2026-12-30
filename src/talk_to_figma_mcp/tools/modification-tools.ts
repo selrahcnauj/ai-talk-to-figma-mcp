@@ -16,7 +16,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_fill_color",
     "Set the fill color of a node in Figma. Alpha component defaults to 1 (fully opaque) if not specified. Use alpha 0 for fully transparent.",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       r: z.coerce.number().min(0).max(1).describe("Red component (0-1)"),
       g: z.coerce.number().min(0).max(1).describe("Green component (0-1)"),
       b: z.coerce.number().min(0).max(1).describe("Blue component (0-1)"),
@@ -54,6 +54,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting fill color: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -64,7 +65,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_stroke_color",
     "Set the stroke color of a node in Figma (defaults: opacity 1, weight 1)",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       r: z.coerce.number().min(0).max(1).describe("Red component (0-1)"),
       g: z.coerce.number().min(0).max(1).describe("Green component (0-1)"),
       b: z.coerce.number().min(0).max(1).describe("Blue component (0-1)"),
@@ -105,6 +106,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting stroke color: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -153,6 +155,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting selection colors: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -163,7 +166,7 @@ export function registerModificationTools(server: McpServer): void {
     "move_node",
     "Move a node to a new position in Figma",
     {
-      nodeId: z.string().describe("The ID of the node to move"),
+      nodeId: z.string().describe("Node ID"),
       x: z.coerce.number().describe("New X position (local coordinates, relative to parent)"),
       y: z.coerce.number().describe("New Y position (local coordinates, relative to parent)"),
     },
@@ -187,6 +190,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error moving node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -197,7 +201,7 @@ export function registerModificationTools(server: McpServer): void {
     "resize_node",
     "Resize a node in Figma",
     {
-      nodeId: z.string().describe("The ID of the node to resize"),
+      nodeId: z.string().describe("Node ID"),
       width: z.coerce.number().positive().describe("New width"),
       height: z.coerce.number().positive().describe("New height"),
     },
@@ -225,6 +229,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error resizing node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -235,7 +240,7 @@ export function registerModificationTools(server: McpServer): void {
     "delete_node",
     "Delete a node from Figma",
     {
-      nodeId: z.string().describe("The ID of the node to delete"),
+      nodeId: z.string().describe("Node ID"),
     },
     async ({ nodeId }) => {
       try {
@@ -256,6 +261,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error deleting node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -266,7 +272,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_corner_radius",
     "Set the corner radius of a node in Figma",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       radius: z.coerce.number().min(0).describe("Corner radius value"),
       corners: coerceJson(z
         .array(z.boolean())
@@ -300,6 +306,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting corner radius: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -355,7 +362,8 @@ export function registerModificationTools(server: McpServer): void {
               type: "text",
               text: `Error setting auto layout: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -366,7 +374,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_effects",
     "Set the visual effects of a node in Figma",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       effects: coerceJson(z.array(
         z.object({
           type: z.enum(["DROP_SHADOW", "INNER_SHADOW", "LAYER_BLUR", "BACKGROUND_BLUR"]).describe("Effect type"),
@@ -411,7 +419,8 @@ export function registerModificationTools(server: McpServer): void {
               type: "text",
               text: `Error setting effects: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -422,7 +431,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_effect_style_id",
     "Apply an effect style to a node in Figma",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       effectStyleId: z.string().describe("The ID of the effect style to apply")
     },
     async ({ nodeId, effectStyleId }) => {
@@ -449,7 +458,8 @@ export function registerModificationTools(server: McpServer): void {
               type: "text",
               text: `Error setting effect style: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -460,7 +470,7 @@ export function registerModificationTools(server: McpServer): void {
     "rotate_node",
     "Rotate a node in Figma by a specified angle in degrees (clockwise). Use relative=true to add to the current rotation instead of setting an absolute value. Note: locked nodes can still be rotated — the Plugin API bypasses the UI lock by design.",
     {
-      nodeId: z.string().describe("The ID of the node to rotate"),
+      nodeId: z.string().describe("Node ID"),
       angle: z.coerce.number().describe("Rotation angle in degrees (clockwise)"),
       relative: coerceBoolean.optional().describe("If true, add angle to current rotation instead of setting absolute value (default: false)"),
     },
@@ -488,6 +498,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error rotating node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -498,7 +509,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_node_properties",
     "Set visibility, lock state, and/or opacity of a node in Figma. Only provided properties are changed; omitted properties remain unchanged.",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       visible: coerceBoolean.optional().describe("Set node visibility (true = visible, false = hidden)"),
       locked: coerceBoolean.optional().describe("Set node lock state (true = locked, false = unlocked)"),
       opacity: z.coerce.number().min(0).max(1).optional().describe("Set node opacity (0 = fully transparent, 1 = fully opaque)"),
@@ -532,6 +543,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting node properties: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -570,6 +582,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error reordering node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -602,6 +615,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error converting to frame: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -612,7 +626,7 @@ export function registerModificationTools(server: McpServer): void {
     "set_gradient",
     "Set a gradient fill on a node in Figma. Supports linear, radial, angular, and diamond gradients. Replaces all existing fills (same behavior as set_fill_color).",
     {
-      nodeId: z.string().describe("The ID of the node to modify"),
+      nodeId: z.string().describe("Node ID"),
       type: z.enum(["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"]).describe("Gradient type"),
       stops: coerceJson(z.array(z.object({
         position: z.coerce.number().min(0).max(1).describe("Stop position (0-1, where 0 is start and 1 is end)"),
@@ -653,6 +667,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting gradient: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -691,6 +706,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting image fill: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -740,6 +756,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting layout grids: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -772,6 +789,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error getting layout grids: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -810,6 +828,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting guides: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -842,6 +861,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error getting guides: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -875,6 +895,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error setting annotation: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -907,6 +928,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error getting annotations: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -943,6 +965,7 @@ export function registerModificationTools(server: McpServer): void {
               text: `Error renaming node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }

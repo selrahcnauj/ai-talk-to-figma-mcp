@@ -27,6 +27,8 @@ function safePaint(color) {
 // Plugin state
 const state = {
   serverPort: 3055, // Default port
+  theme: "auto",
+  collapsed: false,
 };
 
 // Helper function for progress updates
@@ -61,11 +63,35 @@ function sendProgressUpdate(commandId, commandType, status, progress, totalItems
 }
 
 // Show UI
-figma.showUI(__html__, { width: 300, height: 220 });
+figma.showUI(__html__, { width: 300, height: 216, themeColors: true });
 
 // Plugin commands from UI
 figma.ui.onmessage = async (msg) => {
   switch (msg.type) {
+    case "load-settings":
+      try {
+        const saved = await figma.clientStorage.getAsync("settings");
+        if (saved && typeof saved === "object") {
+          if (saved.serverPort) state.serverPort = Number(saved.serverPort);
+          if (saved.theme) state.theme = String(saved.theme);
+          if (typeof saved.collapsed === "boolean") state.collapsed = saved.collapsed;
+        }
+      } catch (e) {}
+      if (state.collapsed) {
+        figma.ui.resize(300, 44);
+      }
+      figma.ui.postMessage({
+        type: "settings-loaded",
+        settings: {
+          serverPort: state.serverPort,
+          theme: state.theme,
+          collapsed: state.collapsed,
+        },
+      });
+      break;
+    case "resize-ui":
+      figma.ui.resize(Number(msg.width) || 300, Number(msg.height) || 216);
+      break;
     case "update-settings":
       updateSettings(msg);
       break;
@@ -104,21 +130,81 @@ figma.on("run", ({ command }) => {
 // Update plugin settings
 function updateSettings(settings) {
   if (settings.serverPort) {
-    state.serverPort = settings.serverPort;
+    state.serverPort = Number(settings.serverPort);
+  }
+  if (settings.theme) {
+    state.theme = String(settings.theme);
+  }
+  if (typeof settings.collapsed === "boolean") {
+    state.collapsed = settings.collapsed;
   }
 
   figma.clientStorage.setAsync("settings", {
     serverPort: state.serverPort,
+    theme: state.theme,
+    collapsed: state.collapsed,
   });
 }
 
-// Helper: safe node lookup using figma.getNodeByIdAsync.
-// The original getNodeByIdAsync works fine — the bug was in ui.html's
-// sendErrorResponse which dropped error messages (no type/channel fields).
-// With that fixed, errors propagate correctly and timeouts are eliminated.
+// Session-wide immutable caches (safe across multiple concurrent agent sessions) and per-batch node lookup cache
+const _loadedFontsCache = new Set();
+const _loadedPageIds = new Set();
+let _batchNodeCache = null;
+
+async function loadPageCached(page) {
+  if (!page || page.type !== "PAGE") return;
+  if (_loadedPageIds.has(page.id)) return;
+  await page.loadAsync();
+  _loadedPageIds.add(page.id);
+}
+
+async function loadFontCached(fontName) {
+  if (!fontName || !fontName.family) return;
+  const family = String(fontName.family);
+  const style = String(fontName.style || "Regular");
+  const key = `${family}::${style}`;
+  if (_loadedFontsCache.has(key)) return;
+  await figma.loadFontAsync({ family, style });
+  _loadedFontsCache.add(key);
+}
+
+function parseColorInput(color) {
+  if (color === undefined || color === null) return null;
+  const rgba = typeof parseColorToRgba === "function" ? parseColorToRgba(color) : null;
+  if (rgba) {
+    return safePaint(rgba);
+  }
+  return safePaint(color);
+}
+
 async function getNodeByIdSafe(nodeId) {
   if (!nodeId) return null;
-  return await figma.getNodeByIdAsync(nodeId);
+  if (_batchNodeCache && _batchNodeCache.has(nodeId)) {
+    const cached = _batchNodeCache.get(nodeId);
+    if (cached && !cached.removed) {
+      return cached;
+    }
+    _batchNodeCache.delete(nodeId);
+  }
+  if (figma.currentPage) {
+    _loadedPageIds.add(figma.currentPage.id);
+  }
+  let node = await figma.getNodeByIdAsync(nodeId);
+  if (!node && figma.root && figma.root.children) {
+    for (const page of figma.root.children) {
+      if (page.type === "PAGE" && !_loadedPageIds.has(page.id)) {
+        try {
+          await loadPageCached(page);
+          node = await figma.getNodeByIdAsync(nodeId);
+          if (node) break;
+        } catch (e) {}
+      }
+    }
+  }
+  if (node && _batchNodeCache) {
+    _batchNodeCache.set(nodeId, node);
+  }
+  return node;
 }
 
 // Handle commands from UI
@@ -127,19 +213,19 @@ async function handleCommand(command, params) {
     case "ping":
       return { status: "ok" };
     case "get_document_info":
-      return await getDocumentInfo();
+      return await getDocumentInfo(params);
     case "get_selection":
       return await getSelection();
     case "get_node_info":
       if (!params || !params.nodeId) {
         throw new Error("Missing nodeId parameter");
       }
-      return await getNodeInfo(params.nodeId);
+      return await getNodeInfo(params.nodeId, params.depth, params.fields);
     case "get_nodes_info":
       if (!params || !params.nodeIds || !Array.isArray(params.nodeIds)) {
         throw new Error("Missing or invalid nodeIds parameter");
       }
-      return await getNodesInfo(params.nodeIds);
+      return await getNodesInfo(params.nodeIds, params.depth, params.fields);
     case "create_rectangle":
       return await createRectangle(params);
     case "create_frame":
@@ -197,6 +283,8 @@ async function handleCommand(command, params) {
       return await setTextCase(params);
     case "set_text_decoration":
       return await setTextDecoration(params);
+    case "set_text_hyperlink":
+      return await setTextHyperlink(params);
     case "set_text_align":
       return await setTextAlign(params);
     case "get_styled_text_segments":
@@ -231,10 +319,30 @@ async function handleCommand(command, params) {
       return await createLine(params);
     case "create_component_from_node":
       return await createComponentFromNode(params);
-    case "create_component_set":
+            case "create_component_set":
       return await createComponentSet(params);
     case "set_instance_variant":
       return await setInstanceVariant(params);
+    case "add_component_property":
+      return await addComponentProperty(params);
+    case "bind_component_property":
+      return await bindComponentProperty(params);
+    case "delete_component_property":
+      return await deleteComponentProperty(params);
+    case "get_component_properties":
+      return await getComponentProperties(params);
+    case "expose_nested_instance":
+      return await exposeNestedInstance(params);
+    case "create_slot":
+      return await createSlotNode(params);
+    case "add_component_property":
+      return await addComponentProperty(params);
+    case "bind_component_property":
+      return await bindComponentProperty(params);
+    case "delete_component_property":
+      return await deleteComponentProperty(params);
+    case "get_component_properties":
+      return await getComponentProperties(params);
     case "create_page":
       return await createPage(params);
     case "delete_page":
@@ -296,8 +404,18 @@ async function handleCommand(command, params) {
       return await getVariables(params);
     case "set_variable":
       return await setVariable(params);
+    case "rename_variable":
+      return await renameVariable(params);
+    case "batch_rename_variables":
+      return await batchRenameVariables(params);
+    case "batch_set_text_contents":
+      return await batchSetTextContents(params);
+    case "delete_variable":
+      return await deleteVariable(params);
     case "apply_variable_to_node":
       return await applyVariableToNode(params);
+    case "batch_bind_variables":
+      return await batchBindVariables(params);
     case "switch_variable_mode":
       return await switchVariableMode(params);
     // ── FigJam commands ──────────────────────────────────────────────────
@@ -325,6 +443,65 @@ async function handleCommand(command, params) {
       return await createPaintStyle(params);
     case "create_effect_style":
       return await createEffectStyle(params);
+    // ── Figma Motion commands ────────────────────────────────────────────
+    case "get_motion_styles":
+      return await getMotionStyles(params);
+    case "apply_animation_style":
+      return await applyAnimationStyle(params);
+    case "remove_animation_style":
+      return await removeAnimationStyle(params);
+    case "create_custom_motion_style":
+      return await createCustomMotionStyle(params);
+    case "update_custom_motion_style":
+      return await updateCustomMotionStyle(params);
+    case "apply_keyframe_track":
+      return await applyKeyframeTrack(params);
+    case "remove_keyframe_track":
+      return await removeKeyframeTrack(params);
+    case "set_timeline_duration":
+      return await setTimelineDuration(params);
+    case "calculate_spring_curve":
+      return await calculateSpringCurve(params);
+    case "apply_spring_animation":
+      return await applySpringAnimation(params);
+    case "stagger_children_animation":
+      return await staggerChildrenAnimation(params);
+    case "get_node_animations":
+      return await getNodeAnimations(params);
+    case "clear_node_animations":
+      return await clearNodeAnimations(params);
+    // ── Figma Code, JSX & Spec commands ──────────────────────────────────
+    case "create_node_from_jsx":
+      return await createNodeFromJsx(params);
+    case "extract_node_to_code":
+      return await extractNodeToCode(params);
+    case "create_code_block":
+      return await createCodeBlock(params);
+    case "update_code_block":
+      return await updateCodeBlock(params);
+    case "get_node_css":
+      return await getNodeCss(params);
+    case "manage_dev_resources":
+      return await manageDevResources(params);
+    case "set_markdown_spec":
+      return await setMarkdownSpec(params);
+    case "get_node_specs":
+      return await getNodeSpecs(params);
+    case "manage_spec_categories":
+      return await manageSpecCategories(params);
+    case "generate_canvas_spec_card":
+      return await generateCanvasSpecCard(params);
+    // ── Batching & Performance commands ──────────────────────────────────
+    case "batch_execute":
+      return await batchExecute(params);
+    case "batch_create_tree":
+      return await batchCreateTree(params);
+    case "batch_modify_nodes":
+      return await batchModifyNodes(params);
+    case "batch_delete_nodes":
+      return await batchDeleteNodes(params);
+    case "batch_clone_and_place":
+      return await batchCloneAndPlace(params);
     default:
       throw new Error(`Unknown command: ${command}`);
   }
@@ -332,30 +509,21 @@ async function handleCommand(command, params) {
 
 // Command implementations
 
-async function getDocumentInfo() {
-  await figma.currentPage.loadAsync();
+async function getDocumentInfo(params) {
+  await loadPageCached(figma.currentPage);
   const page = figma.currentPage;
+  const limit = params && typeof params.limit === "number" && params.limit > 0 ? params.limit : undefined;
+  const rawChildren = limit !== undefined ? page.children.slice(0, limit) : page.children;
   return {
-    name: page.name,
     id: page.id,
+    name: page.name,
     type: page.type,
-    children: page.children.map((node) => ({
+    childCount: page.children.length,
+    children: rawChildren.map((node) => ({
       id: node.id,
       name: node.name,
       type: node.type,
     })),
-    currentPage: {
-      id: page.id,
-      name: page.name,
-      childCount: page.children.length,
-    },
-    pages: [
-      {
-        id: page.id,
-        name: page.name,
-        childCount: page.children.length,
-      },
-    ],
   };
 }
 
@@ -371,29 +539,152 @@ async function getSelection() {
   };
 }
 
-async function getNodeInfo(nodeId) {
+function round2(n) {
+  return typeof n === "number" ? Math.round(n * 100) / 100 : n;
+}
+
+function serializePaintForShallow(paint) {
+  if (!paint || typeof paint !== "object") return paint;
+  const out = { type: paint.type };
+  if (paint.visible === false) out.visible = false;
+  if (paint.opacity !== undefined && paint.opacity !== 1) out.opacity = round2(paint.opacity);
+  if (paint.blendMode && paint.blendMode !== "NORMAL") out.blendMode = paint.blendMode;
+  if (paint.color) {
+    out.color = {
+      r: paint.color.r,
+      g: paint.color.g,
+      b: paint.color.b,
+      a: paint.opacity !== undefined ? paint.opacity : 1,
+    };
+  }
+  if (Array.isArray(paint.gradientStops)) {
+    out.gradientStops = paint.gradientStops.map((stop) => ({
+      position: stop.position,
+      color: stop.color
+        ? {
+            r: stop.color.r,
+            g: stop.color.g,
+            b: stop.color.b,
+            a: stop.color.a !== undefined ? stop.color.a : 1,
+          }
+        : undefined,
+    }));
+  }
+  return out;
+}
+
+function serializeNodeShallow(node, maxDepth = 1, currentDepth = 0, fieldSet = null) {
+  if (!node) return null;
+  if (node.type === "VECTOR" && currentDepth > 0) {
+    return null;
+  }
+
+  const want = (field) => !fieldSet || fieldSet.has(field);
+  const doc = {
+    id: node.id,
+    name: node.name,
+    type: node.type,
+  };
+
+  if (want("fills") && "fills" in node && Array.isArray(node.fills) && node.fills.length > 0) {
+    doc.fills = node.fills.map(serializePaintForShallow);
+  }
+
+  if (want("strokes") && "strokes" in node && Array.isArray(node.strokes) && node.strokes.length > 0) {
+    doc.strokes = node.strokes.map(serializePaintForShallow);
+  }
+
+  if (want("cornerRadius") && "cornerRadius" in node && typeof node.cornerRadius === "number") {
+    doc.cornerRadius = node.cornerRadius;
+  }
+
+  if (want("absoluteBoundingBox") && "absoluteBoundingBox" in node && node.absoluteBoundingBox) {
+    const bb = node.absoluteBoundingBox;
+    doc.absoluteBoundingBox = {
+      x: round2(bb.x),
+      y: round2(bb.y),
+      width: round2(bb.width),
+      height: round2(bb.height),
+    };
+  }
+
+  if (want("localPosition") && "x" in node && "y" in node) {
+    doc.localPosition = {
+      x: round2(node.x),
+      y: round2(node.y),
+    };
+  }
+
+  if (want("characters") && node.type === "TEXT") {
+    doc.characters = node.characters;
+  }
+
+  if (want("style") && node.type === "TEXT") {
+    const fn = node.fontName !== figma.mixed && node.fontName ? node.fontName : null;
+    const ls = node.letterSpacing !== figma.mixed && node.letterSpacing && typeof node.letterSpacing === "object"
+      ? node.letterSpacing.value
+      : undefined;
+    const lh = node.lineHeight !== figma.mixed && node.lineHeight && typeof node.lineHeight === "object" && "value" in node.lineHeight
+      ? node.lineHeight.value
+      : undefined;
+    const styleObj = {};
+    if (fn && fn.family) styleObj.fontFamily = fn.family;
+    if (fn && fn.style) styleObj.fontStyle = fn.style;
+    if (node.fontSize !== figma.mixed && node.fontSize !== undefined) styleObj.fontSize = node.fontSize;
+    if (node.textAlignHorizontal !== undefined) styleObj.textAlignHorizontal = node.textAlignHorizontal;
+    if (ls !== undefined) styleObj.letterSpacing = ls;
+    if (lh !== undefined) styleObj.lineHeightPx = lh;
+    if (Object.keys(styleObj).length > 0) {
+      doc.style = styleObj;
+    }
+  }
+
+  if ("children" in node && Array.isArray(node.children)) {
+    if (currentDepth >= maxDepth) {
+      const stubs = [];
+      for (let i = 0; i < node.children.length; i++) {
+        const c = node.children[i];
+        if (c.type !== "VECTOR") {
+          stubs.push({ id: c.id, name: c.name, type: c.type });
+        }
+      }
+      doc.children = stubs;
+      if (stubs.length > 0) {
+        doc._childrenTruncated = true;
+      }
+    } else {
+      const children = [];
+      for (let i = 0; i < node.children.length; i++) {
+        const childDoc = serializeNodeShallow(
+          node.children[i],
+          maxDepth,
+          currentDepth + 1,
+          fieldSet
+        );
+        if (childDoc !== null) {
+          children.push(childDoc);
+        }
+      }
+      doc.children = children;
+    }
+  }
+
+  return doc;
+}
+
+async function getNodeInfo(nodeId, depth = 1, fields = null) {
   const node = await getNodeByIdSafe(nodeId);
 
   if (!node) {
     throw new Error(`Node not found with ID: ${nodeId}`);
   }
 
-  const response = await node.exportAsync({
-    format: "JSON_REST_V1",
-  });
-
-  // Add local coordinates if node supports positioning
-  if ("x" in node && "y" in node) {
-    response.document.localPosition = {
-      x: node.x,
-      y: node.y
-    };
-  }
-
-  return response.document;
+  const maxDepth = typeof depth === "number" ? depth : 1;
+  const fieldSet = Array.isArray(fields) && fields.length > 0 ? new Set(fields) : null;
+  return serializeNodeShallow(node, maxDepth, 0, fieldSet);
 }
 
-async function getNodesInfo(nodeIds) {
+async function getNodesInfo(nodeIds, depth = 1, fields = null) {
   try {
     // Load all nodes in parallel
     const nodes = await Promise.all(
@@ -402,29 +693,13 @@ async function getNodesInfo(nodeIds) {
 
     // Filter out any null values (nodes that weren't found)
     const validNodes = nodes.filter((node) => node !== null);
+    const maxDepth = typeof depth === "number" ? depth : 1;
+    const fieldSet = Array.isArray(fields) && fields.length > 0 ? new Set(fields) : null;
 
-    // Export all valid nodes in parallel
-    const responses = await Promise.all(
-      validNodes.map(async (node) => {
-        const response = await node.exportAsync({
-          format: "JSON_REST_V1",
-        });
-        const doc = response.document;
-        // Add local coordinates if node supports positioning
-        if ("x" in node && "y" in node) {
-          doc.localPosition = {
-            x: node.x,
-            y: node.y
-          };
-        }
-        return {
-          nodeId: node.id,
-          document: doc,
-        };
-      })
-    );
-
-    return responses;
+    return validNodes.map((node) => ({
+      nodeId: node.id,
+      document: serializeNodeShallow(node, maxDepth, 0, fieldSet),
+    }));
   } catch (error) {
     throw new Error(`Error getting nodes info: ${error.message}`);
   }
@@ -620,7 +895,7 @@ async function createText(params) {
   textNode.y = y;
   textNode.name = name;
   try {
-    await figma.loadFontAsync({
+    await loadFontCached({
       family: "Inter",
       style: getFontStyle(fontWeight),
     });
@@ -1364,7 +1639,13 @@ async function setTextContent(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    if (node.fontName !== figma.mixed) {
+      try {
+        await loadFontCached(node.fontName);
+      } catch (e) {
+        // Fallback handled by setCharacters
+      }
+    }
 
     await setCharacters(node, text);
 
@@ -1437,7 +1718,7 @@ const setCharacters = async (node, characters, options) => {
           family,
           style,
         };
-        await figma.loadFontAsync(prevailedFont);
+        await loadFontCached(prevailedFont);
         node.fontName = prevailedFont;
       } else if (options && options.smartStrategy === "strict") {
         return setCharactersWithStrictMatchFont(node, characters, fallbackFont);
@@ -1445,11 +1726,11 @@ const setCharacters = async (node, characters, options) => {
         return setCharactersWithSmartMatchFont(node, characters, fallbackFont);
       } else {
         const firstCharFont = node.getRangeFontName(0, 1);
-        await figma.loadFontAsync(firstCharFont);
+        await loadFontCached(firstCharFont);
         node.fontName = firstCharFont;
       }
     } else {
-      await figma.loadFontAsync({
+      await loadFontCached({
         family: node.fontName.family,
         style: node.fontName.style,
       });
@@ -1459,7 +1740,7 @@ const setCharacters = async (node, characters, options) => {
       `Failed to load "${node.fontName["family"]} ${node.fontName["style"]}" font and replaced with fallback "${fallbackFont.family} ${fallbackFont.style}"`,
       err
     );
-    await figma.loadFontAsync(fallbackFont);
+    await loadFontCached(fallbackFont);
     node.fontName = fallbackFont;
   }
   try {
@@ -1490,7 +1771,7 @@ const setCharactersWithStrictMatchFont = async (
     }
     fontHashTree[`${startIdx}_${i}`] = startCharFontVal;
   }
-  await figma.loadFontAsync(fallbackFont);
+  await loadFontCached(fallbackFont);
   node.fontName = fallbackFont;
   node.characters = characters;
   console.log(fontHashTree);
@@ -1503,7 +1784,7 @@ const setCharactersWithStrictMatchFont = async (
         family,
         style,
       };
-      await figma.loadFontAsync(matchedFont);
+      await loadFontCached(matchedFont);
       return node.setRangeFontName(Number(start), Number(end), matchedFont);
     })
   );
@@ -2425,7 +2706,7 @@ async function setFontName(params) {
   }
 
   try {
-    await figma.loadFontAsync({ family, style: style || "Regular" });
+    await loadFontCached({ family, style: style || "Regular" });
     node.fontName = { family, style: style || "Regular" };
     return {
       id: node.id,
@@ -2453,7 +2734,7 @@ async function setFontSize(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     node.fontSize = fontSize;
     return {
       id: node.id,
@@ -2499,7 +2780,7 @@ async function setFontWeight(params) {
   try {
     const family = node.fontName.family;
     const style = getFontStyle(weight);
-    await figma.loadFontAsync({ family, style });
+    await loadFontCached({ family, style });
     node.fontName = { family, style };
     return {
       id: node.id,
@@ -2528,7 +2809,7 @@ async function setLetterSpacing(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     node.letterSpacing = { value: letterSpacing, unit };
     return {
       id: node.id,
@@ -2556,7 +2837,7 @@ async function setLineHeight(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     node.lineHeight = { value: lineHeight, unit };
     return {
       id: node.id,
@@ -2584,7 +2865,7 @@ async function setParagraphSpacing(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     node.paragraphSpacing = paragraphSpacing;
     return {
       id: node.id,
@@ -2617,7 +2898,7 @@ async function setTextCase(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     node.textCase = textCase;
     return {
       id: node.id,
@@ -2650,7 +2931,7 @@ async function setTextDecoration(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     node.textDecoration = textDecoration;
     return {
       id: node.id,
@@ -2659,6 +2940,67 @@ async function setTextDecoration(params) {
     };
   } catch (error) {
     throw new Error(`Error setting text decoration: ${error.message}`);
+  }
+}
+
+async function setTextHyperlink(params) {
+  const { nodeId, type, value, start, end, underline = true } = params || {};
+  if (!nodeId || !type) {
+    throw new Error("Missing nodeId or type");
+  }
+
+  if (!["URL", "NODE", "NONE"].includes(type)) {
+    throw new Error("Invalid type value. Must be one of: URL, NODE, NONE");
+  }
+
+  if (type !== "NONE" && (!value || typeof value !== "string")) {
+    throw new Error("Missing value for hyperlink type " + type);
+  }
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) {
+    throw new Error(`Node not found with ID: ${nodeId}`);
+  }
+
+  if (node.type !== "TEXT") {
+    throw new Error(`Node is not a text node: ${nodeId}`);
+  }
+
+  try {
+    if (node.fontName === figma.mixed) {
+      const fonts = node.getRangeAllFontNames(0, node.characters.length);
+      await Promise.all(fonts.map((f) => loadFontCached(f)));
+    } else {
+      await loadFontCached(node.fontName);
+    }
+
+    const target = type === "NONE" ? null : { type, value };
+
+    if (start !== undefined && end !== undefined) {
+      node.setRangeHyperlink(start, end, target);
+      if (target && underline) {
+        node.setRangeTextDecoration(start, end, "UNDERLINE");
+      } else if (!target && underline === false) {
+        node.setRangeTextDecoration(start, end, "NONE");
+      }
+    } else {
+      node.hyperlink = target;
+      if (target && underline) {
+        node.textDecoration = "UNDERLINE";
+      } else if (!target && underline === false) {
+        node.textDecoration = "NONE";
+      }
+    }
+
+    return {
+      id: node.id,
+      name: node.name,
+      hyperlink: target,
+      start,
+      end
+    };
+  } catch (error) {
+    throw new Error(`Error setting text hyperlink: ${error.message}`);
   }
 }
 
@@ -2693,7 +3035,7 @@ async function setTextAlign(params) {
   }
 
   try {
-    await figma.loadFontAsync(node.fontName);
+    await loadFontCached(node.fontName);
     if (textAlignHorizontal) {
       node.textAlignHorizontal = textAlignHorizontal;
     }
@@ -2798,7 +3140,7 @@ async function loadFontAsyncWrapper(params) {
   }
 
   try {
-    await figma.loadFontAsync({ family, style });
+    await loadFontCached({ family, style });
     return {
       success: true,
       family: family,
@@ -3065,7 +3407,7 @@ async function setTextStyleId(params) {
       console.log(`Text style "${foundStyle.name}" found, applying to node...`);
 
       // Load the font from the style before applying
-      await figma.loadFontAsync(foundStyle.fontName);
+      await loadFontCached(foundStyle.fontName);
 
       // Apply the text style to the node
       await node.setTextStyleIdAsync(actualStyleId);
@@ -3942,38 +4284,39 @@ async function createComponentSet(params) {
 // Set variant properties of a component instance
 async function setInstanceVariant(params) {
   const { nodeId, properties } = params || {};
-
-  if (!nodeId) {
-    throw new Error("Missing nodeId parameter");
-  }
-
-  if (!properties || typeof properties !== "object") {
-    throw new Error("Missing or invalid properties parameter");
-  }
-
-  if (Object.keys(properties).length === 0) {
-    throw new Error("Properties object cannot be empty");
-  }
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!properties || typeof properties !== "object") throw new Error("Missing or invalid properties parameter");
+  if (Object.keys(properties).length === 0) throw new Error("Properties object cannot be empty");
 
   const node = await getNodeByIdSafe(nodeId);
-  if (!node) {
-    throw new Error(`Node not found with ID: ${nodeId}`);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (node.type !== "INSTANCE") throw new Error(`Node with ID ${nodeId} is not a component instance (type: ${node.type})`);
+  if (!("setProperties" in node)) throw new Error(`Node does not support component properties`);
+
+  // Resolve property names to internal keys if needed
+  const resolvedProps = {};
+  const existingProps = node.componentProperties || {};
+  for (const [key, val] of Object.entries(properties)) {
+    if (existingProps[key]) {
+      resolvedProps[key] = val;
+    } else {
+      const match = Object.keys(existingProps).find(
+        (k) => k.split("#")[0].toLowerCase() === key.toLowerCase()
+      );
+      if (match) {
+        resolvedProps[match] = val;
+      } else {
+        resolvedProps[key] = val;
+      }
+    }
   }
 
-  if (node.type !== "INSTANCE") {
-    throw new Error(`Node with ID ${nodeId} is not a component instance (type: ${node.type})`);
-  }
-
-  if (!("setProperties" in node)) {
-    throw new Error(`Node does not support variant properties`);
-  }
-
-  node.setProperties(properties);
+  node.setProperties(resolvedProps);
 
   return {
     id: node.id,
     name: node.name,
-    properties: node.componentProperties
+    properties: node.componentProperties,
   };
 }
 
@@ -5270,13 +5613,51 @@ async function setVariable(params) {
     throw new Error("Either collectionId or collectionName must be provided");
   }
 
-  // Find existing variable by name in collection, or create new one
+  // Handle deletion
+  if (value === "__DELETE__" || params.delete) {
+    for (const varId of collection.variableIds) {
+      const v = await figma.variables.getVariableByIdAsync(varId);
+      if (v && (v.name === name || v.id === params.variableId)) {
+        const deletedName = v.name;
+        v.remove();
+        return {
+          variableId: varId,
+          variableName: deletedName,
+          collectionId: collection.id,
+          collectionName: collection.name,
+          deleted: true
+        };
+      }
+    }
+    return {
+      variableId: "",
+      variableName: name,
+      collectionId: collection.id,
+      collectionName: collection.name,
+      deleted: false,
+      message: "Variable not found"
+    };
+  }
+
+  // Find existing variable by oldName or name in collection, or create new one
   let variable = null;
-  for (const varId of collection.variableIds) {
-    const v = await figma.variables.getVariableByIdAsync(varId);
-    if (v && v.name === name) {
-      variable = v;
-      break;
+  if (params.oldName) {
+    for (const varId of collection.variableIds) {
+      const v = await figma.variables.getVariableByIdAsync(varId);
+      if (v && v.name === params.oldName) {
+        variable = v;
+        variable.name = name;
+        break;
+      }
+    }
+  }
+  if (!variable) {
+    for (const varId of collection.variableIds) {
+      const v = await figma.variables.getVariableByIdAsync(varId);
+      if (v && v.name === name) {
+        variable = v;
+        break;
+      }
     }
   }
 
@@ -5296,7 +5677,7 @@ async function setVariable(params) {
     } else if (resolvedType === "BOOLEAN") {
       if (value.toLowerCase() === "true") finalValue = true;
       if (value.toLowerCase() === "false") finalValue = false;
-    } else if (resolvedType === "COLOR") {
+    } else if (resolvedType === "COLOR" || value.startsWith("{")) {
       try {
         // Try to parse JSON if it's a stringified object
         if (value.startsWith("{")) {
@@ -5308,22 +5689,27 @@ async function setVariable(params) {
     }
   }
 
+  // Support VARIABLE_ALIAS
+  const isAlias = typeof finalValue === "object" && finalValue !== null && finalValue.type === "VARIABLE_ALIAS";
+
   // Validate value type matches resolvedType
-  if (resolvedType === "COLOR") {
-    if (typeof finalValue !== "object" || finalValue === null || finalValue.r === undefined) {
-      throw new Error("Value does not match resolvedType. Expected COLOR object {r, g, b, a}, got " + typeof finalValue);
-    }
-  } else if (resolvedType === "FLOAT") {
-    if (typeof finalValue !== "number") {
-      throw new Error("Value does not match resolvedType. Expected FLOAT (number), got " + typeof finalValue);
-    }
-  } else if (resolvedType === "STRING") {
-    if (typeof finalValue !== "string") {
-      throw new Error("Value does not match resolvedType. Expected STRING, got " + typeof finalValue);
-    }
-  } else if (resolvedType === "BOOLEAN") {
-    if (typeof finalValue !== "boolean") {
-      throw new Error("Value does not match resolvedType. Expected BOOLEAN, got " + typeof finalValue);
+  if (!isAlias) {
+    if (resolvedType === "COLOR") {
+      if (typeof finalValue !== "object" || finalValue === null || finalValue.r === undefined) {
+        throw new Error("Value does not match resolvedType. Expected COLOR object {r, g, b, a}, got " + typeof finalValue);
+      }
+    } else if (resolvedType === "FLOAT") {
+      if (typeof finalValue !== "number") {
+        throw new Error("Value does not match resolvedType. Expected FLOAT (number), got " + typeof finalValue);
+      }
+    } else if (resolvedType === "STRING") {
+      if (typeof finalValue !== "string") {
+        throw new Error("Value does not match resolvedType. Expected STRING, got " + typeof finalValue);
+      }
+    } else if (resolvedType === "BOOLEAN") {
+      if (typeof finalValue !== "boolean") {
+        throw new Error("Value does not match resolvedType. Expected BOOLEAN, got " + typeof finalValue);
+      }
     }
   }
 
@@ -5338,6 +5724,153 @@ async function setVariable(params) {
     resolvedType: variable.resolvedType,
     value: finalValue
   };
+}
+
+// Rename a variable in-place without changing its ID
+async function renameVariable(params) {
+  const { variableId, oldName, newName, collectionId } = params || {};
+  let variable = null;
+  if (variableId) {
+    variable = await figma.variables.getVariableByIdAsync(variableId);
+  } else if (oldName) {
+    const collections = collectionId 
+      ? [await figma.variables.getVariableCollectionByIdAsync(collectionId)] 
+      : await figma.variables.getLocalVariableCollectionsAsync();
+    for (const col of collections) {
+      if (!col) continue;
+      for (const varId of col.variableIds) {
+        const v = await figma.variables.getVariableByIdAsync(varId);
+        if (v && v.name === oldName) {
+          variable = v;
+          break;
+        }
+      }
+      if (variable) break;
+    }
+  }
+  if (variable && newName) {
+    const prev = variable.name;
+    variable.name = newName;
+    return { success: true, variableId: variable.id, oldName: prev, newName: variable.name };
+  }
+  return { success: false, message: `Variable not found: ${oldName || variableId}` };
+}
+
+// Batch rename variables in-place without changing their IDs
+async function batchRenameVariables(params) {
+  const { renames } = params || {};
+  let allVariables = [];
+  try {
+    allVariables = await figma.variables.getLocalVariablesAsync();
+  } catch (e) {
+    const collections = await figma.variables.getLocalVariableCollectionsAsync();
+    for (const col of collections) {
+      for (const varId of col.variableIds) {
+        const v = await figma.variables.getVariableByIdAsync(varId);
+        if (v) allVariables.push(v);
+      }
+    }
+  }
+
+  const varMap = new Map();
+  for (const v of allVariables) {
+    if (v) {
+      varMap.set(v.id, v);
+      varMap.set(v.name, v);
+    }
+  }
+
+  const results = [];
+  for (const item of (renames || [])) {
+    const variable = (item.variableId ? varMap.get(item.variableId) : null) || varMap.get(item.oldName);
+    if (variable && item.newName) {
+      const prev = variable.name;
+      variable.name = item.newName;
+      results.push({ success: true, variableId: variable.id, oldName: prev, newName: variable.name });
+    } else {
+      results.push({ success: false, message: `Variable not found: ${item.oldName || item.variableId}` });
+    }
+  }
+  return { success: true, count: results.length, results };
+}
+
+// Batch set text contents with automatic font loading and caching
+async function batchSetTextContents(params) {
+  const { updates } = params || {};
+  const fontCache = new Set();
+  const results = [];
+  
+  for (const item of (updates || [])) {
+    const node = await getNodeByIdSafe(item.id);
+    if (!node || node.type !== "TEXT") {
+      results.push({ id: item.id, success: false, error: "Node not found or not TEXT" });
+      continue;
+    }
+    try {
+      if (node.fontName !== figma.mixed) {
+        const fontKey = `${node.fontName.family}::${node.fontName.style}`;
+        if (!fontCache.has(fontKey)) {
+          await loadFontCached(node.fontName);
+          fontCache.add(fontKey);
+        }
+      } else {
+        const len = node.characters.length;
+        for (let i = 0; i < len; i++) {
+          const fn = node.getRangeFontName(i, i + 1);
+          if (fn && fn !== figma.mixed) {
+            const fontKey = `${fn.family}::${fn.style}`;
+            if (!fontCache.has(fontKey)) {
+              await loadFontCached(fn);
+              fontCache.add(fontKey);
+            }
+          }
+        }
+      }
+      node.characters = item.text;
+      results.push({ id: item.id, success: true });
+    } catch (e) {
+      try {
+        const fallback = { family: "Pretendard", style: "Regular" };
+        await loadFontCached(fallback);
+        node.fontName = fallback;
+        node.characters = item.text;
+        results.push({ id: item.id, success: true, fallback: true });
+      } catch (err2) {
+        results.push({ id: item.id, success: false, error: err2.message });
+      }
+    }
+  }
+  return { success: true, count: results.filter(r => r.success).length, total: results.length };
+}
+
+// Delete a variable
+async function deleteVariable(params) {
+  const { variableId, name, collectionId } = params || {};
+  let variable = null;
+  if (variableId) {
+    variable = await figma.variables.getVariableByIdAsync(variableId);
+  } else if (name) {
+    const collections = collectionId 
+      ? [await figma.variables.getVariableCollectionByIdAsync(collectionId)] 
+      : await figma.variables.getLocalVariableCollectionsAsync();
+    for (const col of collections) {
+      if (!col) continue;
+      for (const varId of col.variableIds) {
+        const v = await figma.variables.getVariableByIdAsync(varId);
+        if (v && v.name === name) {
+          variable = v;
+          break;
+        }
+      }
+      if (variable) break;
+    }
+  }
+  if (variable) {
+    const vName = variable.name;
+    variable.remove();
+    return { success: true, deleted: vName };
+  }
+  return { success: false, message: "Variable not found" };
 }
 
 // Apply a variable binding to a node property
@@ -5368,6 +5901,24 @@ async function applyVariableToNode(params) {
   const variable = await figma.variables.getVariableByIdAsync(variableId);
   if (!variable) {
     throw new Error(`Variable not found with ID: ${variableId}`);
+  }
+
+  // Check if node is an INSTANCE and field matches a component property
+  if (node.type === "INSTANCE" && "componentProperties" in node && node.componentProperties) {
+    const propKey = Object.keys(node.componentProperties).find(
+      k => k === field || k.split("#")[0] === field
+    );
+    if (propKey) {
+      node.setProperties({ [propKey]: { type: "VARIABLE_ALIAS", id: variable.id } });
+      return {
+        nodeId: node.id,
+        nodeName: node.name,
+        variableId: variable.id,
+        variableName: variable.name,
+        field: propKey,
+        type: "COMPONENT_PROPERTY"
+      };
+    }
   }
 
   // Apply the variable binding
@@ -5404,6 +5955,54 @@ async function applyVariableToNode(params) {
     variableName: variable.name,
     field: field
   };
+}
+
+// Batch apply variable bindings to nodes
+async function batchBindVariables(params) {
+  const { bindings } = params || {};
+  const varMap = new Map();
+  const allVars = await figma.variables.getLocalVariablesAsync();
+  for (const v of allVars) {
+    if (v) {
+      varMap.set(v.id, v);
+      varMap.set(v.name, v);
+    }
+  }
+
+  const results = [];
+  for (const b of (bindings || [])) {
+    const node = await getNodeByIdSafe(b.nodeId);
+    if (!node) {
+      results.push({ nodeId: b.nodeId, success: false, error: "Node not found" });
+      continue;
+    }
+    const v = varMap.get(b.variableId) || varMap.get(b.variableName);
+    if (!v) {
+      results.push({ nodeId: b.nodeId, success: false, error: "Variable not found: " + (b.variableId || b.variableName) });
+      continue;
+    }
+    try {
+      if (node.type === "INSTANCE" && node.componentProperties) {
+        const propKey = Object.keys(node.componentProperties).find(
+          k => k === b.field || k.split("#")[0] === b.field
+        );
+        if (propKey) {
+          node.setProperties({ [propKey]: { type: "VARIABLE_ALIAS", id: v.id } });
+          results.push({ nodeId: b.nodeId, success: true, type: "COMPONENT_PROPERTY" });
+          continue;
+        }
+      }
+      if ("setBoundVariable" in node) {
+        node.setBoundVariable(b.field || "characters", v);
+        results.push({ nodeId: b.nodeId, success: true, type: "BOUND_VARIABLE" });
+      } else {
+        results.push({ nodeId: b.nodeId, success: false, error: "Node does not support setBoundVariable" });
+      }
+    } catch (e) {
+      results.push({ nodeId: b.nodeId, success: false, error: e.message });
+    }
+  }
+  return { success: true, count: results.filter(r => r.success).length, total: results.length, results };
 }
 
 // Switch variable mode on a node for a collection
@@ -5494,7 +6093,7 @@ function stickyColorToFill(color) {
  * shapes-with-text, sections and stamps.
  */
 async function getFigJamElements() {
-  await figma.currentPage.loadAsync();
+  await loadPageCached(figma.currentPage);
 
   const figjamTypes = new Set(["STICKY", "CONNECTOR", "SHAPE_WITH_TEXT", "SECTION", "STAMP"]);
   const results = { stickies: [], connectors: [], shapesWithText: [], sections: [], stamps: [] };
@@ -5635,7 +6234,7 @@ async function createSticky(params) {
       }
     }
     if (text) {
-      await figma.loadFontAsync(sticky.text.fontName);
+      await loadFontCached(sticky.text.fontName);
       sticky.text.characters = text;
     }
   } catch (propErr) {
@@ -5681,7 +6280,7 @@ async function setStickyText(params) {
     throw new Error(`Node ${nodeId} is not a sticky note (type: ${node.type})`);
   }
 
-  await figma.loadFontAsync(node.text.fontName);
+  await loadFontCached(node.text.fontName);
   node.text.characters = text;
 
   return {
@@ -5739,7 +6338,7 @@ async function createShapeWithText(params) {
 
   // Set text via the text sub-layer
   if (text) {
-    await figma.loadFontAsync(shape.text.fontName);
+    await loadFontCached(shape.text.fontName);
     shape.text.characters = text;
   }
 
@@ -6164,7 +6763,7 @@ async function createTextStyle(params) {
   style.name = name;
 
   // Load and apply font
-  await figma.loadFontAsync({ family: fontFamily, style: fontStyle });
+  await loadFontCached({ family: fontFamily, style: fontStyle });
   style.fontName = { family: fontFamily, style: fontStyle };
   style.fontSize = fontSize;
 
@@ -6234,3 +6833,3987 @@ async function createEffectStyle(params) {
   };
 }
 
+
+
+/**
+ * Add a component property (TEXT, BOOLEAN, INSTANCE_SWAP) to a Component or ComponentSet
+ */
+async function addComponentProperty(params) {
+  const { nodeId, name, type = "TEXT", defaultValue, targetNodeId } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!name) throw new Error("Missing name parameter");
+
+  const validTypes = ["TEXT", "BOOLEAN", "INSTANCE_SWAP", "VARIANT"];
+  const upperType = (type || "TEXT").toUpperCase();
+  if (!validTypes.includes(upperType)) {
+    throw new Error(`Invalid type: ${type}. Must be one of: ${validTypes.join(", ")}`);
+  }
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") {
+    throw new Error(`Node ${nodeId} must be a COMPONENT or COMPONENT_SET (type: ${node.type})`);
+  }
+
+  let resolvedDefault = defaultValue;
+  if (resolvedDefault === undefined) {
+    if (upperType === "TEXT") resolvedDefault = "";
+    else if (upperType === "BOOLEAN") resolvedDefault = true;
+    else if (upperType === "INSTANCE_SWAP") resolvedDefault = "";
+    else resolvedDefault = "Default";
+  }
+
+  // Find if already defined
+  let propertyKey = null;
+  const existingDefs = node.componentPropertyDefinitions || {};
+  for (const [key] of Object.entries(existingDefs)) {
+    const baseName = key.includes("#") ? key.split("#")[0] : key;
+    if (baseName.toLowerCase() === name.toLowerCase()) {
+      propertyKey = key;
+      break;
+    }
+  }
+
+  if (!propertyKey) {
+    propertyKey = node.addComponentProperty(name, upperType, resolvedDefault);
+  }
+
+  // Bind to target layer(s) if provided
+  const boundTargets = [];
+  if (targetNodeId && propertyKey) {
+    const targetIds = Array.isArray(targetNodeId)
+      ? targetNodeId
+      : String(targetNodeId).split(",").map((s) => s.trim()).filter(Boolean);
+
+    let refKey = "characters";
+    if (upperType === "BOOLEAN") refKey = "visible";
+    else if (upperType === "INSTANCE_SWAP") refKey = "mainComponent";
+
+    for (const tId of targetIds) {
+      const target = await getNodeByIdSafe(tId);
+      if (!target) continue;
+
+      if (refKey === "characters" && target.type === "TEXT") {
+        try {
+          if (target.fontName && target.fontName !== figma.mixed) {
+            await loadFontCached(target.fontName);
+          }
+        } catch (fontErr) {
+          console.warn("Could not load font for target text node:", fontErr);
+        }
+      }
+
+      target.componentPropertyReferences = {
+        ...(target.componentPropertyReferences || {}),
+        [refKey]: propertyKey,
+      };
+      boundTargets.push(target.id);
+    }
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    propertyKey,
+    name,
+    type: upperType,
+    defaultValue: resolvedDefault,
+    boundTargets,
+    componentPropertyDefinitions: node.componentPropertyDefinitions,
+  };
+}
+
+/**
+ * Bind an existing component property to a child node (e.g. text characters, visibility, mainComponent)
+ */
+async function bindComponentProperty(params) {
+  const { nodeId, propertyKey, propertyType = "characters" } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!propertyKey) throw new Error("Missing propertyKey parameter");
+
+  const targetNode = await getNodeByIdSafe(nodeId);
+  if (!targetNode) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  const validTypes = ["characters", "visible", "mainComponent"];
+  if (!validTypes.includes(propertyType)) {
+    throw new Error(`Invalid propertyType: ${propertyType}. Must be one of: ${validTypes.join(", ")}`);
+  }
+
+  if (propertyType === "characters" && targetNode.type === "TEXT") {
+    try {
+      if (targetNode.fontName && targetNode.fontName !== figma.mixed) {
+        await loadFontCached(targetNode.fontName);
+      }
+    } catch (fontErr) {
+      console.warn("Could not load font for text node:", fontErr);
+    }
+  }
+
+  targetNode.componentPropertyReferences = {
+    ...(targetNode.componentPropertyReferences || {}),
+    [propertyType]: propertyKey,
+  };
+
+  return {
+    success: true,
+    nodeId: targetNode.id,
+    nodeName: targetNode.name,
+    references: targetNode.componentPropertyReferences,
+  };
+}
+
+/**
+ * Delete a component property from a Component or ComponentSet
+ */
+async function deleteComponentProperty(params) {
+  const { nodeId, propertyKey } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!propertyKey) throw new Error("Missing propertyKey parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") {
+    throw new Error(`Node must be a COMPONENT or COMPONENT_SET`);
+  }
+
+  node.deleteComponentProperty(propertyKey);
+
+  return {
+    success: true,
+    nodeId: node.id,
+    deletedKey: propertyKey,
+    remainingDefinitions: node.componentPropertyDefinitions,
+  };
+}
+
+/**
+ * Get all component property definitions of a Component, ComponentSet, or Instance
+ */
+async function getComponentProperties(params) {
+  const { nodeId } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  return {
+    nodeId: node.id,
+    nodeName: node.name,
+    type: node.type,
+    componentPropertyDefinitions: node.componentPropertyDefinitions || {},
+    componentProperties: node.componentProperties || {},
+  };
+}
+
+
+/**
+ * Expose or unexpose a nested component instance's properties to its parent component
+ */
+async function exposeNestedInstance(params) {
+  const { instanceId, isExposed = true } = params || {};
+  if (!instanceId) throw new Error("Missing instanceId parameter");
+
+  const instance = await getNodeByIdSafe(instanceId);
+  if (!instance) throw new Error(`Instance not found with ID: ${instanceId}`);
+  if (instance.type !== "INSTANCE") {
+    throw new Error(`Node ${instanceId} is not an INSTANCE (type: ${instance.type})`);
+  }
+
+  // Set the isExposedInstance flag
+  if ("isExposedInstance" in instance) {
+    instance.isExposedInstance = Boolean(isExposed);
+  } else {
+    throw new Error("isExposedInstance is not supported on this node in Figma API");
+  }
+
+  return {
+    success: true,
+    instanceId: instance.id,
+    instanceName: instance.name,
+    isExposedInstance: instance.isExposedInstance,
+    parentComponentId: instance.parent ? instance.parent.id : null,
+    parentComponentName: instance.parent ? instance.parent.name : null,
+  };
+}
+
+
+/**
+ * Create a Slot in a Component or ComponentSet
+ */
+/**
+ * Create a Native Slot in a Component or ComponentSet (Figma Slots API)
+ */
+async function createSlotNode(params) {
+  const {
+    componentId,
+    name = "Content Slot",
+    stretchChildOnInsert = true,
+    minChildren,
+    maxChildren,
+    displayEmptyByDefault = false,
+    allowPreferredValuesOnly = false
+  } = params || {};
+
+  if (!componentId) throw new Error("Missing componentId parameter");
+
+  const component = await getNodeByIdSafe(componentId);
+  if (!component) throw new Error(`Component not found with ID: ${componentId}`);
+  if (component.type !== "COMPONENT" && component.type !== "COMPONENT_SET") {
+    throw new Error(`Node ${componentId} must be a COMPONENT or COMPONENT_SET (type: ${component.type})`);
+  }
+
+  const slotSettings = {
+    stretchChildOnInsert: Boolean(stretchChildOnInsert),
+    displayEmptyByDefault: Boolean(displayEmptyByDefault),
+    allowPreferredValuesOnly: Boolean(allowPreferredValuesOnly),
+  };
+  if (minChildren !== undefined && minChildren !== null) slotSettings.minChildren = Number(minChildren);
+  if (maxChildren !== undefined && maxChildren !== null) slotSettings.maxChildren = Number(maxChildren);
+
+  let slotNode = null;
+  let propertyKey = null;
+
+  // Approach 1: component.createSlot()
+  if (typeof component.createSlot === "function") {
+    slotNode = component.createSlot();
+    if (name) slotNode.name = name;
+  }
+
+  // Approach 2: If component.addComponentProperty supports 'SLOT'
+  try {
+    propertyKey = component.addComponentProperty(name, "SLOT", {
+      slotSettings
+    });
+  } catch (propErr) {
+    // If already created or createSlot auto-assigned property, retrieve key
+    const existingDefs = component.componentPropertyDefinitions || {};
+    for (const [key, def] of Object.entries(existingDefs)) {
+      if (def.type === "SLOT" || key.split("#")[0].toLowerCase() === name.toLowerCase()) {
+        propertyKey = key;
+        break;
+      }
+    }
+  }
+
+  // If slotNode was created, bind propertyKey to it if not auto-linked
+  if (slotNode && propertyKey && !slotNode.componentPropertyReferences?.mainComponent) {
+    try {
+      slotNode.componentPropertyReferences = {
+        ...(slotNode.componentPropertyReferences || {}),
+        slot: propertyKey
+      };
+    } catch (e) {}
+  }
+
+  return {
+    success: true,
+    componentId: component.id,
+    componentName: component.name,
+    slotNodeId: slotNode ? slotNode.id : null,
+    slotNodeName: slotNode ? slotNode.name : null,
+    slotNodeType: slotNode ? slotNode.type : "SLOT",
+    propertyKey,
+    slotSettings,
+    componentPropertyDefinitions: component.componentPropertyDefinitions || {}
+  };
+}
+
+
+// =============================================================================
+// FIGMA MOTION API IMPLEMENTATIONS (Phases 1 - 4)
+// =============================================================================
+
+/**
+ * Verify that the Figma Motion API is available in the current Figma environment.
+ */
+function assertMotionSupported() {
+  if (typeof figma === "undefined" || typeof figma.motion === "undefined") {
+    throw new Error(
+      "Figma Motion API (figma.motion) is not available in this Figma client or workspace. Ensure Figma Motion beta is enabled for your account and the plugin is running in an updated Figma client."
+    );
+  }
+}
+
+/**
+ * Normalize a user-supplied field descriptor into a Figma KeyframeField object.
+ * Supports:
+ *  - Shorthand property strings: "TRANSLATION_X", "OPACITY", "ROTATION", etc.
+ *  - Slash-delimited paint/effect paths: "PAINT/0/COLOR", "EFFECT/0/RADIUS"
+ *  - Structured KeyframeField objects: { type: "PROPERTY" | "PAINT" | "EFFECT", name: string, index?: number }
+ */
+function normalizeKeyframeField(field) {
+  if (!field) {
+    throw new Error("Missing keyframe field descriptor");
+  }
+  if (typeof field === "string") {
+    const trimmed = field.trim();
+    if (trimmed.toUpperCase() === "ALL") {
+      return "ALL";
+    }
+    // Check if slash-delimited e.g. "PAINT/0/OPACITY" or "EFFECT/1/RADIUS"
+    if (trimmed.includes("/")) {
+      const parts = trimmed.split("/");
+      const category = parts[0].toUpperCase();
+      if ((category === "PAINT" || category === "EFFECT") && parts.length >= 3) {
+        return {
+          type: category,
+          index: parseInt(parts[1], 10) || 0,
+          name: parts[2].toUpperCase(),
+        };
+      }
+    }
+    return {
+      type: "PROPERTY",
+      name: trimmed.toUpperCase(),
+    };
+  }
+  if (typeof field === "object" && field.name) {
+    const type = (field.type || "PROPERTY").toUpperCase();
+    const normalized = {
+      type,
+      name: String(field.name).toUpperCase(),
+    };
+    if (type === "PAINT" || type === "EFFECT") {
+      normalized.index = typeof field.index === "number" ? field.index : 0;
+    }
+    return normalized;
+  }
+  throw new Error(`Invalid KeyframeField format: ${JSON.stringify(field)}`);
+}
+
+/**
+ * Normalize a keyframe value into Figma's typed KeyframeValue format:
+ *  - number -> { type: "FLOAT", value: number }
+ *  - boolean -> { type: "BOOLEAN", value: boolean }
+ *  - { r, g, b, a? } -> { type: "COLOR", value: { r, g, b, a } }
+ *  - { type: "FLOAT" | "COLOR" | "BOOLEAN", value } -> passed through
+ */
+function normalizeKeyframeValue(val) {
+  if (val === undefined || val === null) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    return { type: "FLOAT", value: val };
+  }
+  if (typeof val === "boolean") {
+    return { type: "BOOLEAN", value: val };
+  }
+  if (typeof val === "object") {
+    if (typeof val.type === "string" && "value" in val) {
+      return {
+        type: val.type.toUpperCase(),
+        value: val.value,
+      };
+    }
+    if ("r" in val && "g" in val && "b" in val) {
+      return {
+        type: "COLOR",
+        value: {
+          r: Number(val.r),
+          g: Number(val.g),
+          b: Number(val.b),
+          a: val.a !== undefined ? Number(val.a) : 1,
+        },
+      };
+    }
+  }
+  return val;
+}
+
+/**
+ * Normalize an easing specification into Figma Motion's KeyframeEasing object.
+ */
+function normalizeKeyframeEasing(easing) {
+  if (!easing) {
+    return { type: "EASE_IN_AND_OUT" };
+  }
+  if (typeof easing === "string") {
+    return { type: easing.toUpperCase() };
+  }
+  if (typeof easing === "object" && easing.type) {
+    const type = easing.type.toUpperCase();
+    if (type === "CUSTOM_CUBIC_BEZIER") {
+      const bezier = easing.easingFunctionCubicBezier || easing.bezier || {
+        x1: 0.42,
+        y1: 0,
+        x2: 0.58,
+        y2: 1,
+      };
+      return {
+        type: "CUSTOM_CUBIC_BEZIER",
+        easingFunctionCubicBezier: {
+          x1: Number(bezier.x1 ?? 0.42),
+          y1: Number(bezier.y1 ?? 0),
+          x2: Number(bezier.x2 ?? 0.58),
+          y2: Number(bezier.y2 ?? 1),
+        },
+      };
+    }
+    if (type === "CUSTOM_SPRING") {
+      const springCfg = easing.easingFunctionSpring || easing.spring || {};
+      let bounce = springCfg.bounce;
+      if (bounce === undefined || bounce === null) {
+        const mass = Number(springCfg.mass ?? 1);
+        const stiffness = Number(springCfg.stiffness ?? 100);
+        const damping = Number(springCfg.damping ?? 10);
+        if (
+          typeof figma !== "undefined" &&
+          figma.motion &&
+          typeof figma.motion.physicalSpringToNormalized === "function"
+        ) {
+          bounce = figma.motion.physicalSpringToNormalized({ mass, stiffness, damping });
+        } else {
+          // Fallback analytical approximation if physicalSpringToNormalized is unavailable
+          const dampingRatio = damping / (2 * Math.sqrt(mass * stiffness));
+          bounce = Math.max(0, Math.min(1, 1 - dampingRatio));
+        }
+      }
+      return {
+        type: "CUSTOM_SPRING",
+        easingFunctionSpring: {
+          bounce: Math.max(0, Math.min(1, Number(bounce))),
+        },
+      };
+    }
+    return { type };
+  }
+  return { type: "EASE_IN_AND_OUT" };
+}
+
+/**
+ * Helper to automatically extend a node's timeline duration if needed.
+ */
+function ensureTimelineDuration(node, requiredDurationSeconds) {
+  if (!node || !requiredDurationSeconds || requiredDurationSeconds <= 0) return [];
+  const updatedTimelines = [];
+  try {
+    const timelines = node.timelines || [];
+    for (const tl of timelines) {
+      if (tl && tl.id && (tl.duration === undefined || tl.duration < requiredDurationSeconds)) {
+        if (typeof node.setTimelineDuration === "function") {
+          node.setTimelineDuration(tl.id, requiredDurationSeconds);
+          updatedTimelines.push({
+            id: tl.id,
+            previousDuration: tl.duration,
+            newDuration: requiredDurationSeconds,
+          });
+        }
+      }
+    }
+  } catch (err) {
+    // Non-fatal if timeline is managed at parent level
+  }
+  return updatedTimelines;
+}
+
+// -----------------------------------------------------------------------------
+// PHASE 1: MOTION STYLES & PRESETS
+// -----------------------------------------------------------------------------
+
+/**
+ * 1. Get all built-in Figma Motion styles and local custom animation styles
+ */
+async function getMotionStyles(params) {
+  const { includeBuiltIn = true, includeCustom = true } = params || {};
+  assertMotionSupported();
+
+  const builtInStyles = [];
+  if (includeBuiltIn && typeof figma.motion.figmaAnimationStyles === "function") {
+    const rawBuiltIn = figma.motion.figmaAnimationStyles() || [];
+    for (const s of rawBuiltIn) {
+      builtInStyles.push({
+        styleId: s.styleId || s.id,
+        name: s.name,
+        category: s.category || null,
+        description: s.description || null,
+        defaultDuration: s.defaultDuration ?? null,
+        raw: s,
+      });
+    }
+  }
+
+  const customStyles = [];
+  if (includeCustom && typeof figma.getLocalCustomAnimationStylesAsync === "function") {
+    const rawCustom = (await figma.getLocalCustomAnimationStylesAsync()) || [];
+    for (const cs of rawCustom) {
+      customStyles.push({
+        id: cs.id,
+        key: cs.key || null,
+        name: cs.name,
+        description: cs.description || "",
+        animationEntries: cs.animationEntries || [],
+      });
+    }
+  }
+
+  return {
+    playheadPosition: figma.motion.playheadPosition ?? null,
+    builtInStyleCount: builtInStyles.length,
+    builtInStyles,
+    customStyleCount: customStyles.length,
+    customStyles,
+  };
+}
+
+/**
+ * 2. Apply a built-in or custom Motion animation style to one or more nodes
+ */
+async function applyAnimationStyle(params) {
+  const {
+    nodeId,
+    styleId,
+    type,
+    duration,
+    timelineOffset,
+    easing,
+    autoExtendTimeline = true,
+  } = params || {};
+
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!styleId) throw new Error("Missing styleId parameter");
+
+  const nodeIds = Array.isArray(nodeId) ? nodeId : [nodeId];
+
+  // Auto-detect style type ('FIGMA' vs 'CUSTOM') if not explicitly specified
+  let resolvedType = type;
+  if (!resolvedType) {
+    resolvedType = "FIGMA";
+    if (typeof figma.getLocalCustomAnimationStylesAsync === "function") {
+      try {
+        const localCustom = (await figma.getLocalCustomAnimationStylesAsync()) || [];
+        if (localCustom.some((cs) => cs.id === styleId || cs.key === styleId)) {
+          resolvedType = "CUSTOM";
+        }
+      } catch (e) {}
+    }
+  }
+
+  const config = { type: resolvedType };
+  if (duration !== undefined && duration !== null) {
+    config.duration = Number(duration);
+  }
+  if (timelineOffset !== undefined && timelineOffset !== null) {
+    config.timelineOffset = Number(timelineOffset);
+  }
+  if (easing !== undefined && easing !== null) {
+    config.easing = normalizeKeyframeEasing(easing);
+  }
+
+  const results = [];
+  for (const targetId of nodeIds) {
+    const node = await getNodeByIdSafe(targetId);
+    if (!node) {
+      throw new Error(`Node not found with ID: ${targetId}`);
+    }
+    if (typeof node.applyAnimationStyle !== "function") {
+      throw new Error(`Node "${node.name}" (${node.type}) does not support applyAnimationStyle`);
+    }
+
+    const appliedId = node.applyAnimationStyle(styleId, config);
+
+    let timelineUpdates = [];
+    if (autoExtendTimeline) {
+      const requiredDuration = (Number(timelineOffset) || 0) + (Number(duration) || 0.4);
+      timelineUpdates = ensureTimelineDuration(node, requiredDuration);
+    }
+
+    results.push({
+      nodeId: node.id,
+      nodeName: node.name,
+      appliedStyleId: appliedId || styleId,
+      configuration: config,
+      activeAnimationStyles: node.animationStyles || [],
+      timelineUpdates,
+    });
+  }
+
+  return {
+    success: true,
+    appliedCount: results.length,
+    results: results.length === 1 ? results[0] : results,
+  };
+}
+
+/**
+ * 3. Remove an applied Motion animation style (or all styles) from a node
+ */
+async function removeAnimationStyle(params) {
+  const { nodeId, styleId } = params || {};
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (typeof node.removeAnimationStyle !== "function") {
+    throw new Error(`Node "${node.name}" (${node.type}) does not support removeAnimationStyle`);
+  }
+
+  const removedIds = [];
+  if (styleId) {
+    node.removeAnimationStyle(styleId);
+    removedIds.push(styleId);
+  } else {
+    const currentStyles = Array.isArray(node.animationStyles) ? [...node.animationStyles] : [];
+    for (const s of currentStyles) {
+      const idToRemove = typeof s === "string" ? s : s.styleId || s.id;
+      if (idToRemove) {
+        node.removeAnimationStyle(idToRemove);
+        removedIds.push(idToRemove);
+      }
+    }
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    removedStyleIds: removedIds,
+    remainingAnimationStyles: node.animationStyles || [],
+  };
+}
+
+/**
+ * 4. Create a reusable local Custom Animation Style
+ */
+async function createCustomMotionStyle(params) {
+  const { name, description, entries = [] } = params || {};
+  assertMotionSupported();
+  if (!name) throw new Error("Missing name parameter for custom motion style");
+  if (typeof figma.createCustomAnimationStyle !== "function") {
+    throw new Error("figma.createCustomAnimationStyle is not available in this Figma client");
+  }
+
+  const customStyle = figma.createCustomAnimationStyle();
+  customStyle.name = name;
+  if (description !== undefined && "description" in customStyle) {
+    customStyle.description = description;
+  }
+
+  const addedEntries = [];
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      if (!entry || !entry.definitionStyleId) continue;
+      const entryProps = { ...(entry.props || {}) };
+      if (entry.duration !== undefined) {
+        entryProps.duration = entry.duration;
+      }
+      if (entry.timelineOffset !== undefined) {
+        entryProps.timelineOffset = entry.timelineOffset;
+      }
+      if (entry.easing !== undefined) {
+        entryProps.easing = entry.easing;
+      }
+      const added = await customStyle.addAnimationEntryAsync(entry.definitionStyleId, entryProps);
+      addedEntries.push(added || { definitionStyleId: entry.definitionStyleId, props: entryProps });
+    }
+  }
+
+  return {
+    success: true,
+    id: customStyle.id,
+    key: customStyle.key || null,
+    name: customStyle.name,
+    description: customStyle.description || "",
+    animationEntries: customStyle.animationEntries || addedEntries,
+  };
+}
+
+/**
+ * 5. Update an existing local Custom Animation Style
+ */
+async function updateCustomMotionStyle(params) {
+  const {
+    customStyleId,
+    name,
+    description,
+    addEntries = [],
+    removeEntryIds = [],
+    moveAfterStyleId,
+  } = params || {};
+
+  assertMotionSupported();
+  if (!customStyleId) throw new Error("Missing customStyleId parameter");
+  if (typeof figma.getLocalCustomAnimationStylesAsync !== "function") {
+    throw new Error("figma.getLocalCustomAnimationStylesAsync is not available");
+  }
+
+  const localStyles = (await figma.getLocalCustomAnimationStylesAsync()) || [];
+  const customStyle = localStyles.find((s) => s.id === customStyleId || s.key === customStyleId);
+  if (!customStyle) {
+    throw new Error(`CustomAnimationStyle not found with ID: ${customStyleId}`);
+  }
+
+  if (name !== undefined) customStyle.name = name;
+  if (description !== undefined && "description" in customStyle) {
+    customStyle.description = description;
+  }
+
+  if (Array.isArray(removeEntryIds)) {
+    for (const entryId of removeEntryIds) {
+      if (entryId && typeof customStyle.removeAnimationEntry === "function") {
+        customStyle.removeAnimationEntry(entryId);
+      }
+    }
+  }
+
+  if (Array.isArray(addEntries)) {
+    for (const entry of addEntries) {
+      if (!entry || !entry.definitionStyleId) continue;
+      const entryProps = { ...(entry.props || {}) };
+      if (entry.duration !== undefined) entryProps.duration = entry.duration;
+      if (entry.timelineOffset !== undefined) entryProps.timelineOffset = entry.timelineOffset;
+      if (entry.easing !== undefined) entryProps.easing = entry.easing;
+      await customStyle.addAnimationEntryAsync(entry.definitionStyleId, entryProps);
+    }
+  }
+
+  if (moveAfterStyleId !== undefined && typeof figma.moveLocalCustomAnimationStyleAfter === "function") {
+    const refStyle =
+      moveAfterStyleId === null
+        ? null
+        : localStyles.find((s) => s.id === moveAfterStyleId || s.key === moveAfterStyleId) || null;
+    figma.moveLocalCustomAnimationStyleAfter(customStyle, refStyle);
+  }
+
+  return {
+    success: true,
+    id: customStyle.id,
+    name: customStyle.name,
+    description: customStyle.description || "",
+    animationEntries: customStyle.animationEntries || [],
+  };
+}
+
+// -----------------------------------------------------------------------------
+// PHASE 2: GRANULAR MANUAL KEYFRAME TRACKS & TIMELINES
+// -----------------------------------------------------------------------------
+
+/**
+ * 6. Apply or replace a manual Motion keyframe track on a node
+ */
+async function applyKeyframeTrack(params) {
+  const {
+    nodeId,
+    field,
+    baseValue,
+    keyframes,
+    autoExtendTimeline = true,
+  } = params || {};
+
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!field) throw new Error("Missing field parameter");
+  if (!Array.isArray(keyframes) || keyframes.length === 0) {
+    throw new Error("keyframes must be a non-empty array");
+  }
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (typeof node.applyManualKeyframeTrack !== "function") {
+    throw new Error(`Node "${node.name}" (${node.type}) does not support applyManualKeyframeTrack`);
+  }
+
+  const normalizedField = normalizeKeyframeField(field);
+  const normalizedKeyframes = keyframes
+    .map((kf) => ({
+      timelinePosition: Number(kf.timelinePosition ?? 0),
+      easing: normalizeKeyframeEasing(kf.easing),
+      value: normalizeKeyframeValue(kf.value),
+    }))
+    .sort((a, b) => a.timelinePosition - b.timelinePosition);
+
+  const trackInput = {
+    keyframes: normalizedKeyframes,
+  };
+  if (baseValue !== undefined && baseValue !== null) {
+    trackInput.baseValue = normalizeKeyframeValue(baseValue);
+  }
+
+  node.applyManualKeyframeTrack(normalizedField, trackInput);
+
+  let timelineUpdates = [];
+  const maxPosition = normalizedKeyframes.reduce(
+    (max, kf) => Math.max(max, kf.timelinePosition),
+    0
+  );
+  if (autoExtendTimeline && maxPosition > 0) {
+    timelineUpdates = ensureTimelineDuration(node, maxPosition);
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    field: normalizedField,
+    keyframeCount: normalizedKeyframes.length,
+    maxTimelinePosition: maxPosition,
+    timelineUpdates,
+  };
+}
+
+/**
+ * 7. Remove a manual Motion keyframe track from a node (or all manual tracks if field === 'ALL')
+ */
+async function removeKeyframeTrack(params) {
+  const { nodeId, field } = params || {};
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!field) throw new Error("Missing field parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (typeof node.removeManualKeyframeTrack !== "function") {
+    throw new Error(`Node "${node.name}" (${node.type}) does not support removeManualKeyframeTrack`);
+  }
+
+  const normalizedField = normalizeKeyframeField(field);
+  const removedFields = [];
+
+  if (normalizedField === "ALL") {
+    const existingTracks = node.manualKeyframeTracks || [];
+    if (Array.isArray(existingTracks)) {
+      for (const t of existingTracks) {
+        if (t && t.field) {
+          node.removeManualKeyframeTrack(t.field);
+          removedFields.push(t.field);
+        }
+      }
+    } else if (typeof existingTracks === "object") {
+      for (const key of Object.keys(existingTracks)) {
+        const trackObj = existingTracks[key];
+        const targetField = (trackObj && trackObj.field) || normalizeKeyframeField(key);
+        try {
+          node.removeManualKeyframeTrack(targetField);
+          removedFields.push(targetField);
+        } catch (e) {}
+      }
+    }
+  } else {
+    node.removeManualKeyframeTrack(normalizedField);
+    removedFields.push(normalizedField);
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    removedFields,
+  };
+}
+
+/**
+ * 8. Set or update the duration of a Motion timeline on a node
+ */
+async function setTimelineDuration(params) {
+  const { nodeId, durationSeconds, timelineId } = params || {};
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (durationSeconds === undefined || Number(durationSeconds) <= 0) {
+    throw new Error("durationSeconds must be a positive number");
+  }
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (typeof node.setTimelineDuration !== "function") {
+    throw new Error(`Node "${node.name}" (${node.type}) does not support setTimelineDuration`);
+  }
+
+  const targetDuration = Number(durationSeconds);
+  const updatedTimelines = [];
+
+  if (timelineId) {
+    node.setTimelineDuration(timelineId, targetDuration);
+    updatedTimelines.push({ id: timelineId, duration: targetDuration });
+  } else {
+    const timelines = node.timelines || [];
+    if (timelines.length === 0) {
+      throw new Error(
+        `Node "${node.name}" (${node.id}) does not belong to any active Motion timelines yet. Apply an animation style or keyframe track first.`
+      );
+    }
+    for (const tl of timelines) {
+      node.setTimelineDuration(tl.id, targetDuration);
+      updatedTimelines.push({
+        id: tl.id,
+        previousDuration: tl.duration,
+        newDuration: targetDuration,
+      });
+    }
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    updatedTimelines,
+    timelines: node.timelines || [],
+  };
+}
+
+// -----------------------------------------------------------------------------
+// PHASE 3: SPRING PHYSICS & EASING HELPERS
+// -----------------------------------------------------------------------------
+
+/**
+ * 9. Convert physical spring parameters (mass, stiffness, damping) to normalized bounce
+ */
+async function calculateSpringCurve(params) {
+  const { mass = 1, stiffness = 100, damping = 10 } = params || {};
+  assertMotionSupported();
+
+  const m = Number(mass);
+  const k = Number(stiffness);
+  const c = Number(damping);
+
+  let normalizedBounce;
+  if (typeof figma.motion.physicalSpringToNormalized === "function") {
+    normalizedBounce = figma.motion.physicalSpringToNormalized({
+      mass: m,
+      stiffness: k,
+      damping: c,
+    });
+  } else {
+    const dampingRatio = c / (2 * Math.sqrt(m * k));
+    normalizedBounce = Math.max(0, Math.min(1, 1 - dampingRatio));
+  }
+
+  // Compute physical diagnostics (undamped natural frequency & damping ratio)
+  const omega0 = Math.sqrt(k / m);
+  const zeta = c / (2 * Math.sqrt(m * k));
+  const settlingDurationEstimate =
+    zeta < 1 ? Number(Math.min(3.0, Math.max(0.25, 4 / (zeta * omega0))).toFixed(2)) : 0.4;
+
+  return {
+    physicalSpring: { mass: m, stiffness: k, damping: c },
+    normalizedBounce: Number(normalizedBounce.toFixed(4)),
+    dampingRatio: Number(zeta.toFixed(4)),
+    estimatedDurationSeconds: settlingDurationEstimate,
+    easingObject: {
+      type: "CUSTOM_SPRING",
+      easingFunctionSpring: {
+        bounce: normalizedBounce,
+      },
+    },
+  };
+}
+
+/**
+ * 10. High-level convenience tool to animate one or more tracks on a node with CUSTOM_SPRING
+ */
+async function applySpringAnimation(params) {
+  const {
+    nodeId,
+    tracks = [],
+    spring = {},
+    startTime = 0,
+    duration = 0.5,
+    autoExtendTimeline = true,
+  } = params || {};
+
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  if (!Array.isArray(tracks) || tracks.length === 0) {
+    throw new Error("tracks must be a non-empty array of property animations");
+  }
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+  if (typeof node.applyManualKeyframeTrack !== "function") {
+    throw new Error(`Node "${node.name}" (${node.type}) does not support applyManualKeyframeTrack`);
+  }
+
+  const springEasing = normalizeKeyframeEasing({
+    type: "CUSTOM_SPRING",
+    easingFunctionSpring: spring,
+  });
+
+  const appliedTracks = [];
+  let maxEndTime = 0;
+
+  for (const track of tracks) {
+    const normalizedField = normalizeKeyframeField(track.field);
+    const tStart = Number(track.startTime ?? startTime ?? 0);
+    const tDuration = Number(track.duration ?? duration ?? 0.5);
+    const tEnd = tStart + tDuration;
+    if (tEnd > maxEndTime) maxEndTime = tEnd;
+
+    const fromVal = normalizeKeyframeValue(track.fromValue);
+    const toVal = normalizeKeyframeValue(track.toValue);
+
+    const keyframes = [];
+    if (tStart > 0) {
+      // Hold initial value from 0 to tStart so element stays in initial state before spring fires
+      keyframes.push({
+        timelinePosition: 0,
+        easing: { type: "HOLD" },
+        value: fromVal,
+      });
+    }
+    keyframes.push({
+      timelinePosition: tStart,
+      easing: { type: "LINEAR" },
+      value: fromVal,
+    });
+    keyframes.push({
+      timelinePosition: tEnd,
+      easing: springEasing,
+      value: toVal,
+    });
+
+    node.applyManualKeyframeTrack(normalizedField, {
+      baseValue: fromVal,
+      keyframes,
+    });
+
+    appliedTracks.push({
+      field: normalizedField,
+      startTime: tStart,
+      endTime: tEnd,
+      fromValue: fromVal,
+      toValue: toVal,
+      easing: springEasing,
+    });
+  }
+
+  let timelineUpdates = [];
+  if (autoExtendTimeline && maxEndTime > 0) {
+    timelineUpdates = ensureTimelineDuration(node, maxEndTime);
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    springEasing,
+    appliedTrackCount: appliedTracks.length,
+    appliedTracks,
+    timelineUpdates,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// PHASE 4: MULTI-LAYER CHOREOGRAPHY & INSPECTION
+// -----------------------------------------------------------------------------
+
+/**
+ * 11. Choreograph staggered animations across child nodes or an explicit node list
+ */
+async function staggerChildrenAnimation(params) {
+  const {
+    parentNodeId,
+    nodeIds,
+    order = "FORWARD",
+    staggerDelay = 0.06,
+    initialDelay = 0,
+    duration = 0.4,
+    styleId,
+    styleType,
+    tracks,
+    autoExtendTimeline = true,
+  } = params || {};
+
+  assertMotionSupported();
+
+  let targetNodes = [];
+  if (Array.isArray(nodeIds) && nodeIds.length > 0) {
+    for (const id of nodeIds) {
+      const n = await getNodeByIdSafe(id);
+      if (n) targetNodes.push(n);
+    }
+  } else if (parentNodeId) {
+    const parent = await getNodeByIdSafe(parentNodeId);
+    if (!parent) throw new Error(`Parent node not found with ID: ${parentNodeId}`);
+    if (!("children" in parent) || !Array.isArray(parent.children)) {
+      throw new Error(`Node "${parent.name}" (${parent.type}) does not have child nodes`);
+    }
+    targetNodes = parent.children.filter((c) => c.visible !== false);
+  } else {
+    throw new Error("Either parentNodeId or nodeIds must be provided");
+  }
+
+  if (targetNodes.length === 0) {
+    throw new Error("No target nodes found to stagger");
+  }
+
+  // Sort nodes according to requested choreography order
+  const orderedNodes = [...targetNodes];
+  const orderUpper = String(order).toUpperCase();
+  if (orderUpper === "REVERSE") {
+    orderedNodes.reverse();
+  } else if (orderUpper === "TOP_TO_BOTTOM") {
+    orderedNodes.sort((a, b) => (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0));
+  } else if (orderUpper === "LEFT_TO_RIGHT") {
+    orderedNodes.sort((a, b) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
+  } else if (orderUpper === "CENTER_OUT") {
+    const mid = (orderedNodes.length - 1) / 2;
+    orderedNodes.sort((a, b) => {
+      const idxA = targetNodes.indexOf(a);
+      const idxB = targetNodes.indexOf(b);
+      return Math.abs(idxA - mid) - Math.abs(idxB - mid);
+    });
+  }
+
+  // Default to a clean entrance track (OPACITY 0->1 + TRANSLATION_Y 20->0) if neither styleId nor tracks provided
+  const effectiveTracks =
+    !styleId && (!Array.isArray(tracks) || tracks.length === 0)
+      ? [
+          { field: "OPACITY", fromValue: 0, toValue: 1, easing: "EASE_OUT" },
+          { field: "TRANSLATION_Y", fromValue: 20, toValue: 0, easing: "EASE_OUT" },
+        ]
+      : tracks;
+
+  const choreographedNodes = [];
+  let maxSequenceTime = 0;
+
+  for (let i = 0; i < orderedNodes.length; i++) {
+    const child = orderedNodes[i];
+    const childStart = Number((Number(initialDelay) + i * Number(staggerDelay)).toFixed(4));
+    const childDuration = Number(duration);
+    const childEnd = Number((childStart + childDuration).toFixed(4));
+    if (childEnd > maxSequenceTime) maxSequenceTime = childEnd;
+
+    const childSummary = {
+      index: i,
+      nodeId: child.id,
+      nodeName: child.name,
+      startTime: childStart,
+      endTime: childEnd,
+      duration: childDuration,
+    };
+
+    if (styleId && typeof child.applyAnimationStyle === "function") {
+      const styleCfg = {
+        duration: childDuration,
+        timelineOffset: childStart,
+      };
+      if (styleType) styleCfg.type = styleType;
+      child.applyAnimationStyle(styleId, styleCfg);
+      childSummary.appliedStyleId = styleId;
+    }
+
+    if (Array.isArray(effectiveTracks) && typeof child.applyManualKeyframeTrack === "function") {
+      childSummary.appliedTracks = [];
+      for (const tr of effectiveTracks) {
+        const normalizedField = normalizeKeyframeField(tr.field);
+        const fromVal = normalizeKeyframeValue(tr.fromValue);
+        const toVal = normalizeKeyframeValue(tr.toValue);
+        const easingObj = normalizeKeyframeEasing(tr.easing || "EASE_OUT");
+        const holdFromZero = tr.holdInitialValueFromZero !== false;
+
+        const keyframes = [];
+        if (childStart > 0 && holdFromZero) {
+          keyframes.push({
+            timelinePosition: 0,
+            easing: { type: "HOLD" },
+            value: fromVal,
+          });
+        }
+        keyframes.push({
+          timelinePosition: childStart,
+          easing: { type: "LINEAR" },
+          value: fromVal,
+        });
+        keyframes.push({
+          timelinePosition: childEnd,
+          easing: easingObj,
+          value: toVal,
+        });
+
+        child.applyManualKeyframeTrack(normalizedField, {
+          baseValue: fromVal,
+          keyframes,
+        });
+        childSummary.appliedTracks.push(normalizedField);
+      }
+    }
+
+    choreographedNodes.push(childSummary);
+  }
+
+  let timelineUpdates = [];
+  if (autoExtendTimeline && maxSequenceTime > 0 && orderedNodes.length > 0) {
+    timelineUpdates = ensureTimelineDuration(orderedNodes[0], maxSequenceTime);
+  }
+
+  return {
+    success: true,
+    order: orderUpper,
+    nodeCount: choreographedNodes.length,
+    staggerDelay: Number(staggerDelay),
+    initialDelay: Number(initialDelay),
+    itemDuration: Number(duration),
+    totalSequenceDuration: maxSequenceTime,
+    choreographedNodes,
+    timelineUpdates,
+  };
+}
+
+/**
+ * Helper to generate developer handoff code specs (CSS & Framer Motion) from a node's animations
+ */
+function buildDeveloperCodeSpecs(nodeData) {
+  const tracks = nodeData.manualKeyframeTracks || [];
+  const trackList = Array.isArray(tracks)
+    ? tracks
+    : Object.entries(tracks).map(([k, v]) => ({ field: k, ...(v || {}) }));
+
+  const framerInitial = {};
+  const framerAnimate = {};
+  const framerTransition = {};
+  const cssKeyframes = {};
+
+  const propMap = {
+    TRANSLATION_X: { framer: "x", css: "transform: translateX", unit: "px" },
+    TRANSLATION_Y: { framer: "y", css: "transform: translateY", unit: "px" },
+    ROTATION: { framer: "rotate", css: "transform: rotate", unit: "deg" },
+    OPACITY: { framer: "opacity", css: "opacity", unit: "" },
+    SCALE_X: { framer: "scaleX", css: "transform: scaleX", unit: "" },
+    SCALE_Y: { framer: "scaleY", css: "transform: scaleY", unit: "" },
+    WIDTH: { framer: "width", css: "width", unit: "px" },
+    HEIGHT: { framer: "height", css: "height", unit: "px" },
+    CORNER_RADIUS: { framer: "borderRadius", css: "border-radius", unit: "px" },
+  };
+
+  for (const track of trackList) {
+    const fieldName =
+      typeof track.field === "string"
+        ? track.field
+        : track.field && track.field.name
+        ? track.field.name
+        : null;
+    const kfs = track.keyframes || [];
+    if (!fieldName || kfs.length === 0) continue;
+
+    const mapped = propMap[fieldName] || {
+      framer: fieldName.toLowerCase(),
+      css: fieldName.toLowerCase(),
+      unit: "",
+    };
+
+    const firstKf = kfs[0];
+    const lastKf = kfs[kfs.length - 1];
+    const firstVal =
+      firstKf.value && typeof firstKf.value === "object" && "value" in firstKf.value
+        ? firstKf.value.value
+        : firstKf.value;
+    const lastVal =
+      lastKf.value && typeof lastKf.value === "object" && "value" in lastKf.value
+        ? lastKf.value.value
+        : lastKf.value;
+
+    framerInitial[mapped.framer] = firstVal;
+    framerAnimate[mapped.framer] = kfs.length > 2 ? kfs.map((k) => k.value?.value ?? k.value) : lastVal;
+
+    const startT = firstKf.timelinePosition ?? 0;
+    const endT = lastKf.timelinePosition ?? 0;
+    const dur = Math.max(0, Number((endT - startT).toFixed(4)));
+    const lastEasing = lastKf.easing || {};
+
+    const transitionSpec = {
+      duration: dur,
+      delay: startT,
+    };
+    if (lastEasing.type === "CUSTOM_SPRING" && lastEasing.easingFunctionSpring) {
+      transitionSpec.type = "spring";
+      transitionSpec.bounce = lastEasing.easingFunctionSpring.bounce;
+    } else if (lastEasing.type === "CUSTOM_CUBIC_BEZIER" && lastEasing.easingFunctionCubicBezier) {
+      const b = lastEasing.easingFunctionCubicBezier;
+      transitionSpec.ease = [b.x1, b.y1, b.x2, b.y2];
+    } else if (lastEasing.type) {
+      transitionSpec.ease = lastEasing.type.toLowerCase().replace(/_/g, "-");
+    }
+
+    framerTransition[mapped.framer] = transitionSpec;
+    cssKeyframes[fieldName] = kfs.map((k) => ({
+      timeSeconds: k.timelinePosition,
+      value: `${k.value?.value ?? k.value}${mapped.unit}`,
+      easing: k.easing?.type || "LINEAR",
+    }));
+  }
+
+  return {
+    framerMotion: {
+      initial: framerInitial,
+      animate: framerAnimate,
+      transition: framerTransition,
+    },
+    cssSummary: cssKeyframes,
+  };
+}
+
+/**
+ * 12. Inspect all Figma Motion data on a node (and optionally its direct children)
+ */
+async function getNodeAnimations(params) {
+  const { nodeId, includeChildren = false, generateCodeSpecs = true } = params || {};
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  function extractNodeMotion(n) {
+    const timelines = n.timelines || [];
+    const animationStyles = n.animationStyles || [];
+    const manualKeyframeTracks = n.manualKeyframeTracks || [];
+    const animations = n.animations || [];
+    const hasAny =
+      timelines.length > 0 ||
+      animationStyles.length > 0 ||
+      manualKeyframeTracks.length > 0 ||
+      animations.length > 0;
+
+    const info = {
+      nodeId: n.id,
+      nodeName: n.name,
+      nodeType: n.type,
+    };
+    if (timelines.length > 0) info.timelines = timelines;
+    if (animationStyles.length > 0) info.animationStyles = animationStyles;
+    if (manualKeyframeTracks.length > 0) info.manualKeyframeTracks = manualKeyframeTracks;
+    if (animations.length > 0) info.animations = animations;
+
+    if (generateCodeSpecs && hasAny) {
+      const specs = buildDeveloperCodeSpecs({
+        timelines,
+        animationStyles,
+        manualKeyframeTracks,
+        animations,
+      });
+      if (specs && Object.keys(specs).length > 0) {
+        info.codeSpecs = specs;
+      }
+    }
+    info._hasMotion = hasAny;
+    return info;
+  }
+
+  const rootMotion = extractNodeMotion(node);
+  delete rootMotion._hasMotion;
+  const result = {
+    playheadPosition: figma.motion.playheadPosition ?? null,
+    node: rootMotion,
+  };
+
+  if (includeChildren && "children" in node && Array.isArray(node.children)) {
+    result.childrenChecked = node.children.length;
+    const animatedChildren = [];
+    for (const child of node.children) {
+      const cm = extractNodeMotion(child);
+      if (cm._hasMotion) {
+        delete cm._hasMotion;
+        animatedChildren.push(cm);
+      }
+    }
+    result.children = animatedChildren;
+  }
+
+  return result;
+}
+
+/**
+ * 13. Clear all Motion animation styles and manual keyframe tracks from a node
+ */
+async function clearNodeAnimations(params) {
+  const { nodeId, recursive = false } = params || {};
+  assertMotionSupported();
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const rootNode = await getNodeByIdSafe(nodeId);
+  if (!rootNode) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  const clearedNodes = [];
+
+  function clearSingleNode(n) {
+    let stylesRemoved = 0;
+    let tracksRemoved = 0;
+
+    // Remove applied animation styles
+    if (typeof n.removeAnimationStyle === "function" && Array.isArray(n.animationStyles)) {
+      const styles = [...n.animationStyles];
+      for (const s of styles) {
+        const sId = typeof s === "string" ? s : s.styleId || s.id;
+        if (sId) {
+          try {
+            n.removeAnimationStyle(sId);
+            stylesRemoved++;
+          } catch (e) {}
+        }
+      }
+    }
+
+    // Remove manual keyframe tracks
+    if (typeof n.removeManualKeyframeTrack === "function" && n.manualKeyframeTracks) {
+      const tracks = n.manualKeyframeTracks;
+      if (Array.isArray(tracks)) {
+        for (const t of [...tracks]) {
+          if (t && t.field) {
+            try {
+              n.removeManualKeyframeTrack(t.field);
+              tracksRemoved++;
+            } catch (e) {}
+          }
+        }
+      } else if (typeof tracks === "object") {
+        for (const key of Object.keys(tracks)) {
+          const trackObj = tracks[key];
+          const field = (trackObj && trackObj.field) || normalizeKeyframeField(key);
+          try {
+            n.removeManualKeyframeTrack(field);
+            tracksRemoved++;
+          } catch (e) {}
+        }
+      }
+    }
+
+    if (stylesRemoved > 0 || tracksRemoved > 0 || n.id === rootNode.id) {
+      clearedNodes.push({
+        nodeId: n.id,
+        nodeName: n.name,
+        stylesRemoved,
+        tracksRemoved,
+      });
+    }
+
+    if (recursive && "children" in n && Array.isArray(n.children)) {
+      for (const child of n.children) {
+        clearSingleNode(child);
+      }
+    }
+  }
+
+  clearSingleNode(rootNode);
+
+  return {
+    success: true,
+    rootNodeId: rootNode.id,
+    recursive: Boolean(recursive),
+    clearedNodeCount: clearedNodes.length,
+    clearedNodes,
+  };
+}
+
+
+// =============================================================================
+// FIGMA CODE, JSX & SPEC IMPLEMENTATIONS (Phases 1 - 3)
+// =============================================================================
+
+/**
+ * Convert a hex color string (e.g., "#FF3E9F" or "#111") or RGB object to { r, g, b, a } (0-1)
+ */
+function parseColorToRgba(input) {
+  if (!input) return null;
+  if (typeof input === "object" && "r" in input && "g" in input && "b" in input) {
+    return {
+      r: Number(input.r),
+      g: Number(input.g),
+      b: Number(input.b),
+      a: input.a !== undefined ? Number(input.a) : 1,
+    };
+  }
+  if (typeof input === "string") {
+    let hex = input.trim().replace(/^#/, "");
+    if (hex.length === 3) {
+      hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = parseInt(hex.slice(0, 2), 16) / 255;
+      const g = parseInt(hex.slice(2, 4), 16) / 255;
+      const b = parseInt(hex.slice(4, 6), 16) / 255;
+      const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+      if (!isNaN(r) && !isNaN(g) && !isNaN(b)) {
+        return { r, g, b, a };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Convert a Figma RGB/RGBA color (0-1) to a CSS hex string (e.g. "#ff3e9f")
+ */
+function rgbToHexString(color, opacity = 1) {
+  if (!color || typeof color !== "object") return "#000000";
+  const r = Math.round(Math.max(0, Math.min(1, Number(color.r ?? 0))) * 255);
+  const g = Math.round(Math.max(0, Math.min(1, Number(color.g ?? 0))) * 255);
+  const b = Math.round(Math.max(0, Math.min(1, Number(color.b ?? 0))) * 255);
+  const hex =
+    "#" +
+    [r, g, b]
+      .map((x) => x.toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase();
+  const a = opacity !== undefined ? Number(opacity) : Number(color.a ?? 1);
+  if (a < 1) {
+    return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(2))})`;
+  }
+  return hex;
+}
+
+/**
+ * Lightweight JSX string parser that converts Figma JSX markup into a JSON AST:
+ * { type: "AutoLayout", props: { ... }, children: [ ... ] }
+ */
+function parseJsxStringToAst(jsxString) {
+  const src = String(jsxString || "").trim();
+  let pos = 0;
+
+  function skipWhitespace() {
+    while (pos < src.length && /\s/.test(src[pos])) pos++;
+  }
+
+  function parseAttributeValue() {
+    skipWhitespace();
+    if (src[pos] === '"' || src[pos] === "'") {
+      const quote = src[pos++];
+      let val = "";
+      while (pos < src.length && src[pos] !== quote) {
+        val += src[pos++];
+      }
+      pos++; // consume closing quote
+      return val;
+    }
+    if (src[pos] === "{") {
+      pos++; // consume '{'
+      let depth = 1;
+      let expr = "";
+      while (pos < src.length && depth > 0) {
+        if (src[pos] === "{") depth++;
+        else if (src[pos] === "}") depth--;
+        if (depth > 0) expr += src[pos];
+        pos++;
+      }
+      const trimmed = expr.trim();
+      if (trimmed === "true") return true;
+      if (trimmed === "false") return false;
+      if (trimmed !== "" && !isNaN(Number(trimmed))) return Number(trimmed);
+      try {
+        return JSON.parse(trimmed);
+      } catch (e) {
+        // Attempt relaxed object literal parse e.g. { top: 10, bottom: 10 }
+        try {
+          const jsonNormalized = trimmed
+            .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
+            .replace(/'/g, '"');
+          return JSON.parse(jsonNormalized);
+        } catch (e2) {
+          return trimmed;
+        }
+      }
+    }
+    return true;
+  }
+
+  function parseElement() {
+    skipWhitespace();
+    if (src[pos] !== "<") return null;
+    pos++; // consume '<'
+
+    // Read tag name
+    let tagName = "";
+    while (pos < src.length && /[a-zA-Z0-9_.]/.test(src[pos])) {
+      tagName += src[pos++];
+    }
+
+    const props = {};
+    while (pos < src.length) {
+      skipWhitespace();
+      if (src.startsWith("/>", pos)) {
+        pos += 2;
+        return { type: tagName, props, children: [] };
+      }
+      if (src[pos] === ">") {
+        pos++;
+        break;
+      }
+      // Parse attribute name
+      let attrName = "";
+      while (pos < src.length && /[a-zA-Z0-9_-]/.test(src[pos])) {
+        attrName += src[pos++];
+      }
+      if (!attrName) {
+        pos++;
+        continue;
+      }
+      skipWhitespace();
+      if (src[pos] === "=") {
+        pos++;
+        props[attrName] = parseAttributeValue();
+      } else {
+        props[attrName] = true;
+      }
+    }
+
+    // Parse children until </tagName>
+    const children = [];
+    while (pos < src.length) {
+      if (src.startsWith("</", pos)) {
+        pos += 2;
+        while (pos < src.length && src[pos] !== ">") pos++;
+        pos++; // consume '>'
+        break;
+      }
+      if (src[pos] === "<") {
+        const childEl = parseElement();
+        if (childEl) children.push(childEl);
+      } else {
+        let text = "";
+        while (pos < src.length && src[pos] !== "<") {
+          text += src[pos++];
+        }
+        const cleaned = text.replace(/\s+/g, " ").trim();
+        if (cleaned) {
+          // Strip surrounding braces if {"text"}
+          if (cleaned.startsWith("{") && cleaned.endsWith("}")) {
+            const inner = cleaned.slice(1, -1).trim().replace(/^['"]|['"]$/g, "");
+            if (inner) children.push(inner);
+          } else {
+            children.push(cleaned);
+          }
+        }
+      }
+    }
+
+    return { type: tagName, props, children };
+  }
+
+  return parseElement();
+}
+
+/**
+ * Build native Figma nodes recursively from a parsed JSX AST
+ */
+async function buildNativeNodeFromJsxAst(astNode, parentContainer) {
+  if (!astNode) return null;
+  if (typeof astNode === "string" || typeof astNode === "number") {
+    const textNode = figma.createText();
+    await loadFontCached({ family: "Inter", style: "Regular" });
+    textNode.characters = String(astNode);
+    if (parentContainer && "appendChild" in parentContainer) {
+      parentContainer.appendChild(textNode);
+    }
+    return textNode;
+  }
+
+  const tag = String(astNode.type || "AutoLayout");
+  const props = astNode.props || {};
+  const children = Array.isArray(astNode.children) ? astNode.children : [];
+
+  let node = null;
+
+  if (tag === "Text" || tag === "Span") {
+    node = figma.createText();
+    const family = props.fontFamily || props.font || "Inter";
+    let style = "Regular";
+    const fw = props.fontWeight;
+    if (fw === "bold" || fw === 700 || fw === "700" || fw === "Bold") style = "Bold";
+    else if (fw === "semibold" || fw === 600 || fw === "600" || fw === "SemiBold") style = "Semi Bold";
+    else if (fw === "medium" || fw === 500 || fw === "500" || fw === "Medium") style = "Medium";
+    else if (typeof props.fontStyle === "string") style = props.fontStyle;
+
+    try {
+      await loadFontCached({ family, style });
+      node.fontName = { family, style };
+    } catch (e) {
+      try {
+        await loadFontCached({ family: "Inter", style: style === "Semi Bold" ? "Bold" : style });
+        node.fontName = { family: "Inter", style: style === "Semi Bold" ? "Bold" : style };
+      } catch (e2) {
+        await loadFontCached({ family: "Inter", style: "Regular" });
+      }
+    }
+
+    const textContent =
+      props.characters !== undefined
+        ? String(props.characters)
+        : children
+            .map((c) => (typeof c === "string" || typeof c === "number" ? String(c) : ""))
+            .join("");
+    node.characters = textContent;
+
+    if (props.fontSize) node.fontSize = Number(props.fontSize);
+    if (props.letterSpacing && typeof props.letterSpacing === "number") {
+      node.letterSpacing = { value: Number(props.letterSpacing), unit: "PIXELS" };
+    }
+    if (props.lineHeight && typeof props.lineHeight === "number") {
+      node.lineHeight = { value: Number(props.lineHeight), unit: "PIXELS" };
+    }
+    if (props.horizontalAlignText) {
+      node.textAlignHorizontal = String(props.horizontalAlignText).toUpperCase();
+    }
+  } else if (tag === "Rectangle") {
+    node = figma.createRectangle();
+  } else if (tag === "Ellipse") {
+    node = figma.createEllipse();
+  } else if (tag === "Line") {
+    node = figma.createLine();
+  } else if (tag === "SVG" && (props.src || props.svg)) {
+    node = figma.createNodeFromSvg(String(props.src || props.svg));
+  } else {
+    // AutoLayout or Frame
+    node = figma.createFrame();
+    if (tag === "AutoLayout" || props.direction || props.spacing !== undefined || props.padding !== undefined) {
+      const dir = String(props.direction || "horizontal").toUpperCase();
+      node.layoutMode = dir === "VERTICAL" ? "VERTICAL" : "HORIZONTAL";
+      node.primaryAxisSizingMode = "AUTO";
+      node.counterAxisSizingMode = "AUTO";
+
+      if (props.spacing !== undefined) {
+        node.itemSpacing = Number(props.spacing);
+      }
+      if (props.padding !== undefined) {
+        if (typeof props.padding === "number") {
+          node.paddingTop = props.padding;
+          node.paddingRight = props.padding;
+          node.paddingBottom = props.padding;
+          node.paddingLeft = props.padding;
+        } else if (typeof props.padding === "object") {
+          node.paddingTop = Number(props.padding.top ?? props.padding.vertical ?? 0);
+          node.paddingBottom = Number(props.padding.bottom ?? props.padding.vertical ?? 0);
+          node.paddingLeft = Number(props.padding.left ?? props.padding.horizontal ?? 0);
+          node.paddingRight = Number(props.padding.right ?? props.padding.horizontal ?? 0);
+        }
+      }
+      if (props.paddingTop !== undefined) node.paddingTop = Number(props.paddingTop);
+      if (props.paddingBottom !== undefined) node.paddingBottom = Number(props.paddingBottom);
+      if (props.paddingLeft !== undefined) node.paddingLeft = Number(props.paddingLeft);
+      if (props.paddingRight !== undefined) node.paddingRight = Number(props.paddingRight);
+
+      if (props.verticalAlignItems) {
+        const alignMap = { top: "MIN", center: "CENTER", bottom: "MAX", baseline: "BASELINE" };
+        const mapped = alignMap[String(props.verticalAlignItems).toLowerCase()];
+        if (mapped) {
+          if (node.layoutMode === "HORIZONTAL") node.counterAxisAlignItems = mapped;
+          else node.primaryAxisAlignItems = mapped;
+        }
+      }
+      if (props.horizontalAlignItems) {
+        const alignMap = { left: "MIN", center: "CENTER", right: "MAX" };
+        const mapped = alignMap[String(props.horizontalAlignItems).toLowerCase()];
+        if (mapped) {
+          if (node.layoutMode === "HORIZONTAL") node.primaryAxisAlignItems = mapped;
+          else node.counterAxisAlignItems = mapped;
+        }
+      }
+    }
+  }
+
+  if (props.name) {
+    node.name = String(props.name);
+  } else if (tag !== "Text") {
+    node.name = tag;
+  }
+
+  // Apply fill
+  if (props.fill !== undefined) {
+    const rgba = parseColorToRgba(props.fill);
+    if (rgba && "fills" in node) {
+      node.fills = [
+        {
+          type: "SOLID",
+          color: { r: rgba.r, g: rgba.g, b: rgba.b },
+          opacity: rgba.a ?? 1,
+        },
+      ];
+    }
+  } else if (tag === "AutoLayout" || tag === "Frame") {
+    // Transparent background by default if no fill specified on AutoLayout
+    if (props.fill === undefined) {
+      node.fills = [];
+    }
+  }
+
+  // Apply stroke
+  if (props.stroke !== undefined && "strokes" in node) {
+    const sRgba = parseColorToRgba(props.stroke);
+    if (sRgba) {
+      node.strokes = [
+        {
+          type: "SOLID",
+          color: { r: sRgba.r, g: sRgba.g, b: sRgba.b },
+          opacity: sRgba.a ?? 1,
+        },
+      ];
+      node.strokeWeight = Number(props.strokeWidth ?? props.strokeWeight ?? 1);
+    }
+  }
+
+  // Apply cornerRadius
+  if (props.cornerRadius !== undefined && "cornerRadius" in node) {
+    node.cornerRadius = Number(props.cornerRadius);
+  }
+
+  // Apply opacity
+  if (props.opacity !== undefined && "opacity" in node) {
+    node.opacity = Number(props.opacity);
+  }
+
+  // Apply dimensions
+  if (
+    (typeof props.width === "number" || typeof props.height === "number") &&
+    typeof node.resize === "function"
+  ) {
+    const w = typeof props.width === "number" ? props.width : node.width;
+    const h = typeof props.height === "number" ? props.height : node.height;
+    if (node.type === "FRAME" && node.layoutMode !== "NONE") {
+      if (typeof props.width === "number") {
+        if (node.layoutMode === "HORIZONTAL") node.primaryAxisSizingMode = "FIXED";
+        else node.counterAxisSizingMode = "FIXED";
+      }
+      if (typeof props.height === "number") {
+        if (node.layoutMode === "VERTICAL") node.primaryAxisSizingMode = "FIXED";
+        else node.counterAxisSizingMode = "FIXED";
+      }
+    }
+    node.resize(Math.max(1, w), Math.max(1, h));
+  }
+
+  if (parentContainer && "appendChild" in parentContainer) {
+    parentContainer.appendChild(node);
+    if (props.width === "fill-parent" && "layoutSizingHorizontal" in node) {
+      try {
+        node.layoutSizingHorizontal = "FILL";
+      } catch (e) {}
+    }
+    if (props.height === "fill-parent" && "layoutSizingVertical" in node) {
+      try {
+        node.layoutSizingVertical = "FILL";
+      } catch (e) {}
+    }
+  }
+
+  if (typeof props.x === "number") node.x = props.x;
+  if (typeof props.y === "number") node.y = props.y;
+
+  // Build children for container nodes
+  if (tag !== "Text" && tag !== "Span" && "appendChild" in node) {
+    for (const childAst of children) {
+      await buildNativeNodeFromJsxAst(childAst, node);
+    }
+  }
+
+  return node;
+}
+
+/**
+ * 1. Create Node from JSX (Code -> Figma Layers)
+ */
+async function createNodeFromJsx(params) {
+  const { jsx, parentId, x, y, name } = params || {};
+  if (!jsx) throw new Error("Missing jsx parameter");
+
+  const ast = typeof jsx === "string" ? parseJsxStringToAst(jsx) : jsx;
+  if (!ast || !ast.type) {
+    throw new Error("Could not parse JSX input into a valid element tree");
+  }
+
+  let parentNode = figma.currentPage;
+  if (parentId) {
+    const foundParent = await getNodeByIdSafe(parentId);
+    if (!foundParent) throw new Error(`Parent node not found with ID: ${parentId}`);
+    if ("appendChild" in foundParent) {
+      parentNode = foundParent;
+    }
+  }
+
+  let createdNode = null;
+  let methodUsed = "native_jsx_builder";
+
+  // Try native figma.createNodeFromJSXAsync if figma.widget.h is available
+  if (
+    typeof figma.createNodeFromJSXAsync === "function" &&
+    figma.widget &&
+    typeof figma.widget.h === "function"
+  ) {
+    try {
+      function toWidgetVNode(nodeAst) {
+        if (typeof nodeAst === "string" || typeof nodeAst === "number") return String(nodeAst);
+        const comp = figma.widget[nodeAst.type] || nodeAst.type;
+        const childVNodes = (nodeAst.children || []).map(toWidgetVNode);
+        return figma.widget.h(comp, nodeAst.props || {}, ...childVNodes);
+      }
+      const vnode = toWidgetVNode(ast);
+      createdNode = await figma.createNodeFromJSXAsync(vnode);
+      if (createdNode && parentNode && "appendChild" in parentNode) {
+        parentNode.appendChild(createdNode);
+      }
+      methodUsed = "createNodeFromJSXAsync";
+    } catch (widgetErr) {
+      // Fallback to our high-fidelity native JSX builder
+      createdNode = null;
+    }
+  }
+
+  if (!createdNode) {
+    createdNode = await buildNativeNodeFromJsxAst(ast, parentNode);
+  }
+
+  if (!createdNode) {
+    throw new Error("Failed to instantiate node from JSX");
+  }
+
+  if (name) createdNode.name = name;
+  if (typeof x === "number") createdNode.x = x;
+  if (typeof y === "number") createdNode.y = y;
+
+  return {
+    success: true,
+    methodUsed,
+    nodeId: createdNode.id,
+    nodeName: createdNode.name,
+    nodeType: createdNode.type,
+    width: createdNode.width,
+    height: createdNode.height,
+    x: createdNode.x,
+    y: createdNode.y,
+    childCount: "children" in createdNode ? createdNode.children.length : 0,
+  };
+}
+
+/**
+ * 2. Extract Node to Code (Figma Layers -> Figma Code Layer TSX / Figma JSX / CSS)
+ */
+async function extractNodeToCode(params) {
+  const {
+    nodeId,
+    format = "REACT_TAILWIND",
+    componentName,
+    includeMotion = true,
+    maxDepth = 6,
+    placeOnCanvas = false,
+  } = params || {};
+
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  const rootNode = await getNodeByIdSafe(nodeId);
+  if (!rootNode) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  const fmtUpper = String(format).toUpperCase();
+  const safeComponentName =
+    (componentName || rootNode.name || "FigmaComponent")
+      .replace(/[^a-zA-Z0-9]+(.)/g, (_, chr) => chr.toUpperCase())
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .replace(/^[0-9]+/, "") || "FigmaComponent";
+  const compIdentifier = safeComponentName[0].toUpperCase() + safeComponentName.slice(1);
+
+  let hasMotionTracks = false;
+
+  // Helper to convert a node's styles into Tailwind utility classes
+  function getTailwindClasses(n, isRoot = false) {
+    const classes = [];
+
+    if ("layoutMode" in n && n.layoutMode && n.layoutMode !== "NONE") {
+      classes.push("flex");
+      classes.push(n.layoutMode === "VERTICAL" ? "flex-col" : "flex-row");
+
+      const primaryMap = {
+        MIN: "justify-start",
+        CENTER: "justify-center",
+        MAX: "justify-end",
+        SPACE_BETWEEN: "justify-between",
+        SPACE_EVENLY: "justify-evenly",
+        SPACE_AROUND: "justify-around",
+      };
+      const counterMap = {
+        MIN: "items-start",
+        CENTER: "items-center",
+        MAX: "items-end",
+        BASELINE: "items-baseline",
+      };
+      if (primaryMap[n.primaryAxisAlignItems]) classes.push(primaryMap[n.primaryAxisAlignItems]);
+      if (counterMap[n.counterAxisAlignItems]) classes.push(counterMap[n.counterAxisAlignItems]);
+
+      if (n.itemSpacing && n.itemSpacing > 0) {
+        classes.push(`gap-[${Math.round(n.itemSpacing)}px]`);
+      }
+
+      const pt = Math.round(n.paddingTop || 0);
+      const pr = Math.round(n.paddingRight || 0);
+      const pb = Math.round(n.paddingBottom || 0);
+      const pl = Math.round(n.paddingLeft || 0);
+      if (pt > 0 || pr > 0 || pb > 0 || pl > 0) {
+        if (pt === pr && pr === pb && pb === pl) {
+          classes.push(`p-[${pt}px]`);
+        } else if (pt === pb && pl === pr) {
+          if (pt > 0) classes.push(`py-[${pt}px]`);
+          if (pl > 0) classes.push(`px-[${pl}px]`);
+        } else {
+          if (pt > 0) classes.push(`pt-[${pt}px]`);
+          if (pr > 0) classes.push(`pr-[${pr}px]`);
+          if (pb > 0) classes.push(`pb-[${pb}px]`);
+          if (pl > 0) classes.push(`pl-[${pl}px]`);
+        }
+      }
+    } else if ("children" in n && Array.isArray(n.children) && n.children.length > 0) {
+      classes.push("relative");
+    }
+
+    if (isRoot || ("layoutSizingHorizontal" in n && n.layoutSizingHorizontal === "FIXED")) {
+      if (n.width) classes.push(`w-[${Math.round(n.width)}px]`);
+    } else if ("layoutSizingHorizontal" in n && n.layoutSizingHorizontal === "FILL") {
+      classes.push("w-full");
+    }
+
+    if ("layoutSizingVertical" in n && n.layoutSizingVertical === "FIXED") {
+      if (n.height) classes.push(`h-[${Math.round(n.height)}px]`);
+    }
+
+    if (n.type !== "TEXT" && Array.isArray(n.fills)) {
+      const solidFill = n.fills.find((f) => f && f.visible !== false && f.type === "SOLID");
+      if (solidFill && solidFill.color) {
+        const hex = rgbToHexString(solidFill.color, solidFill.opacity ?? 1);
+        classes.push(`bg-[${hex}]`);
+      }
+    }
+
+    if (Array.isArray(n.strokes) && n.strokes.length > 0 && n.strokeWeight > 0) {
+      const solidStroke = n.strokes.find((s) => s && s.visible !== false && s.type === "SOLID");
+      if (solidStroke && solidStroke.color) {
+        const hex = rgbToHexString(solidStroke.color, solidStroke.opacity ?? 1);
+        classes.push(`border-[${Math.round(n.strokeWeight)}px]`);
+        classes.push(`border-[${hex}]`);
+      }
+    }
+
+    if (typeof n.cornerRadius === "number" && n.cornerRadius > 0) {
+      classes.push(`rounded-[${Math.round(n.cornerRadius)}px]`);
+    }
+
+    if (n.type === "TEXT") {
+      if (typeof n.fontSize === "number") classes.push(`text-[${Math.round(n.fontSize)}px]`);
+      if (typeof n.fontWeight === "number") classes.push(`font-[${n.fontWeight}]`);
+      if (Array.isArray(n.fills)) {
+        const textFill = n.fills.find((f) => f && f.visible !== false && f.type === "SOLID");
+        if (textFill && textFill.color) {
+          const hex = rgbToHexString(textFill.color, textFill.opacity ?? 1);
+          classes.push(`text-[${hex}]`);
+        }
+      }
+    }
+
+    return classes.join(" ");
+  }
+
+  // Build React + Tailwind TSX recursively
+  function buildReactTsx(n, depth = 0) {
+    const indent = "  ".repeat(depth + 2);
+    if (n.visible === false || depth > maxDepth) return "";
+
+    const tw = getTailwindClasses(n, depth === 0);
+    let motionAttrs = "";
+    let useMotionTag = false;
+
+    if (includeMotion && n.manualKeyframeTracks) {
+      const specs = buildDeveloperCodeSpecs({
+        manualKeyframeTracks: n.manualKeyframeTracks,
+      });
+      if (specs && specs.framerMotion && Object.keys(specs.framerMotion.animate || {}).length > 0) {
+        hasMotionTracks = true;
+        useMotionTag = true;
+        motionAttrs = ` initial={${JSON.stringify(specs.framerMotion.initial)}} animate={${JSON.stringify(
+          specs.framerMotion.animate
+        )}} transition={${JSON.stringify(specs.framerMotion.transition)}}`;
+      }
+    }
+
+    if (n.type === "TEXT") {
+      const tag = useMotionTag ? "motion.span" : "span";
+      const safeText = String(n.characters || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+      return `${indent}<${tag}${tw ? ` className="${tw}"` : ""}${motionAttrs}>${safeText}</${tag}>`;
+    }
+
+    const tag = useMotionTag ? "motion.div" : "div";
+    const children =
+      "children" in n && Array.isArray(n.children)
+        ? n.children.map((c) => buildReactTsx(c, depth + 1)).filter(Boolean)
+        : [];
+
+    if (children.length === 0) {
+      return `${indent}<${tag}${tw ? ` className="${tw}"` : ""}${motionAttrs} />`;
+    }
+
+    return `${indent}<${tag}${tw ? ` className="${tw}"` : ""}${motionAttrs}>\n${children.join(
+      "\n"
+    )}\n${indent}</${tag}>`;
+  }
+
+  // Build Figma Widget JSX (<AutoLayout>, <Text>, <Rectangle>) recursively
+  function buildFigmaJsx(n, depth = 0) {
+    const indent = "  ".repeat(depth);
+    if (n.visible === false || depth > maxDepth) return "";
+
+    const nameAttr = n.name ? ` name=${JSON.stringify(n.name)}` : "";
+
+    if (n.type === "TEXT") {
+      const fontSize = typeof n.fontSize === "number" ? ` fontSize={${Math.round(n.fontSize)}}` : "";
+      const fw =
+        typeof n.fontWeight === "number" && n.fontWeight >= 700
+          ? ` fontWeight="bold"`
+          : typeof n.fontWeight === "number" && n.fontWeight >= 500
+          ? ` fontWeight={${n.fontWeight}}`
+          : "";
+      let fillAttr = "";
+      if (Array.isArray(n.fills)) {
+        const f = n.fills.find((p) => p && p.visible !== false && p.type === "SOLID");
+        if (f && f.color) fillAttr = ` fill="${rgbToHexString(f.color, f.opacity ?? 1)}"`;
+      }
+      const escaped = String(n.characters || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return `${indent}<Text${nameAttr}${fontSize}${fw}${fillAttr}>${escaped}</Text>`;
+    }
+
+    if (n.type === "RECTANGLE" || n.type === "ELLIPSE") {
+      const tag = n.type === "ELLIPSE" ? "Ellipse" : "Rectangle";
+      const wAttr = n.width ? ` width={${Math.round(n.width)}}` : "";
+      const hAttr = n.height ? ` height={${Math.round(n.height)}}` : "";
+      const crAttr =
+        typeof n.cornerRadius === "number" && n.cornerRadius > 0
+          ? ` cornerRadius={${Math.round(n.cornerRadius)}}`
+          : "";
+      let fillAttr = "";
+      if (Array.isArray(n.fills)) {
+        const f = n.fills.find((p) => p && p.visible !== false && p.type === "SOLID");
+        if (f && f.color) fillAttr = ` fill="${rgbToHexString(f.color, f.opacity ?? 1)}"`;
+      }
+      return `${indent}<${tag}${nameAttr}${wAttr}${hAttr}${crAttr}${fillAttr} />`;
+    }
+
+    const isAutoLayout = "layoutMode" in n && n.layoutMode && n.layoutMode !== "NONE";
+    const tag = isAutoLayout ? "AutoLayout" : "Frame";
+    let attrs = nameAttr;
+    if (isAutoLayout) {
+      attrs += ` direction="${n.layoutMode === "VERTICAL" ? "vertical" : "horizontal"}"`;
+      if (n.itemSpacing) attrs += ` spacing={${Math.round(n.itemSpacing)}}`;
+      const pt = Math.round(n.paddingTop || 0);
+      const pr = Math.round(n.paddingRight || 0);
+      const pb = Math.round(n.paddingBottom || 0);
+      const pl = Math.round(n.paddingLeft || 0);
+      if (pt > 0 || pr > 0 || pb > 0 || pl > 0) {
+        if (pt === pr && pr === pb && pb === pl) {
+          attrs += ` padding={${pt}}`;
+        } else {
+          attrs += ` padding={{ top: ${pt}, right: ${pr}, bottom: ${pb}, left: ${pl} }}`;
+        }
+      }
+    } else {
+      if (n.width) attrs += ` width={${Math.round(n.width)}}`;
+      if (n.height) attrs += ` height={${Math.round(n.height)}}`;
+    }
+
+    if (typeof n.cornerRadius === "number" && n.cornerRadius > 0) {
+      attrs += ` cornerRadius={${Math.round(n.cornerRadius)}}`;
+    }
+    if (Array.isArray(n.fills)) {
+      const f = n.fills.find((p) => p && p.visible !== false && p.type === "SOLID");
+      if (f && f.color) attrs += ` fill="${rgbToHexString(f.color, f.opacity ?? 1)}"`;
+    }
+
+    const children =
+      "children" in n && Array.isArray(n.children)
+        ? n.children.map((c) => buildFigmaJsx(c, depth + 1)).filter(Boolean)
+        : [];
+
+    if (children.length === 0) {
+      return `${indent}<${tag}${attrs} />`;
+    }
+    return `${indent}<${tag}${attrs}>\n${children.join("\n")}\n${indent}</${tag}>`;
+  }
+
+  const output = {
+    nodeId: rootNode.id,
+    nodeName: rootNode.name,
+    nodeType: rootNode.type,
+    componentName: compIdentifier,
+  };
+
+  if (fmtUpper === "ALL" || fmtUpper === "REACT_TAILWIND") {
+    const jsxBody = buildReactTsx(rootNode, 0);
+    const imports = ['import React from "react";'];
+    if (hasMotionTracks) {
+      imports.push('import { motion } from "motion/react";');
+    }
+    output.reactTailwindCode = `${imports.join("\n")}\n\nexport default function ${compIdentifier}() {\n  return (\n${jsxBody}\n  );\n}`;
+  }
+
+  if (fmtUpper === "ALL" || fmtUpper === "FIGMA_JSX") {
+    output.figmaJsxCode = buildFigmaJsx(rootNode, 0);
+  }
+
+  if (fmtUpper === "ALL" || fmtUpper === "CSS") {
+    if (typeof rootNode.getCSSAsync === "function") {
+      try {
+        output.computedCss = await rootNode.getCSSAsync();
+      } catch (e) {
+        output.computedCss = {};
+      }
+    }
+  }
+
+  if (placeOnCanvas) {
+    const codeToPlace = output.reactTailwindCode || output.figmaJsxCode || JSON.stringify(output.computedCss, null, 2);
+    const placed = await createCodeBlock({
+      code: codeToPlace,
+      codeLanguage: "TYPESCRIPT",
+      name: `${compIdentifier}.tsx`,
+      attachToNodeId: rootNode.id,
+    });
+    output.placedCodeNode = placed;
+  }
+
+  return output;
+}
+
+/**
+ * 3. Create Code Block / Code Layer Card on Canvas
+ */
+async function createCodeBlock(params) {
+  const {
+    code,
+    codeLanguage = "TYPESCRIPT",
+    name,
+    x = 0,
+    y = 0,
+    width = 560,
+    parentId,
+    attachToNodeId,
+  } = params || {};
+
+  if (code === undefined || code === null) {
+    throw new Error("Missing code parameter");
+  }
+
+  let targetX = Number(x);
+  let targetY = Number(y);
+  let parentNode = figma.currentPage;
+
+  if (parentId) {
+    const foundParent = await getNodeByIdSafe(parentId);
+    if (foundParent && "appendChild" in foundParent) {
+      parentNode = foundParent;
+    }
+  }
+
+  if (attachToNodeId) {
+    const attached = await getNodeByIdSafe(attachToNodeId);
+    if (attached) {
+      targetX = (attached.x ?? 0) + (attached.width ?? 0) + 80;
+      targetY = attached.y ?? 0;
+      if (attached.parent && "appendChild" in attached.parent && !parentId) {
+        parentNode = attached.parent;
+      }
+    }
+  }
+
+  const langUpper = String(codeLanguage).toUpperCase();
+
+  // Attempt native figma.createCodeBlock() first
+  if (typeof figma.createCodeBlock === "function") {
+    try {
+      const cb = figma.createCodeBlock();
+      cb.code = String(code);
+      try {
+        cb.codeLanguage = langUpper;
+      } catch (e) {}
+      if (name) cb.name = name;
+      if (parentNode && "appendChild" in parentNode) {
+        parentNode.appendChild(cb);
+      }
+      cb.x = targetX;
+      cb.y = targetY;
+      return {
+        success: true,
+        nodeId: cb.id,
+        nodeName: cb.name,
+        nodeType: cb.type,
+        codeLanguage: cb.codeLanguage,
+        x: cb.x,
+        y: cb.y,
+        width: cb.width,
+        height: cb.height,
+      };
+    } catch (cbErr) {
+      // Fallback to dark-themed Code Layer Frame if FigJam CODE_BLOCK is restricted in this editor tab
+    }
+  }
+
+  // Fallback: Build a sleek Code Layer Card Frame on the Figma Design canvas
+  const card = figma.createFrame();
+  card.name = name || `Code // ${langUpper}`;
+  card.layoutMode = "VERTICAL";
+  card.primaryAxisSizingMode = "AUTO";
+  card.counterAxisSizingMode = "FIXED";
+  card.resize(Math.max(320, Number(width)), 200);
+  card.paddingTop = 20;
+  card.paddingBottom = 24;
+  card.paddingLeft = 24;
+  card.paddingRight = 24;
+  card.itemSpacing = 16;
+  card.cornerRadius = 12;
+  card.fills = [{ type: "SOLID", color: { r: 0.09, g: 0.09, b: 0.12 } }];
+  card.strokes = [{ type: "SOLID", color: { r: 0.22, g: 0.22, b: 0.28 } }];
+  card.strokeWeight = 1;
+
+  // Store raw code and language in pluginData for programmatic updates
+  try {
+    card.setPluginData("mcp_node_kind", "CODE_BLOCK");
+    card.setPluginData("code", String(code));
+    card.setPluginData("codeLanguage", langUpper);
+  } catch (e) {}
+
+  await loadFontCached({ family: "Inter", style: "Bold" });
+  await loadFontCached({ family: "Inter", style: "Regular" });
+
+  // Header bar
+  const header = figma.createFrame();
+  header.name = "Code Header";
+  header.layoutMode = "HORIZONTAL";
+  header.primaryAxisAlignItems = "SPACE_BETWEEN";
+  header.counterAxisAlignItems = "CENTER";
+  header.primaryAxisSizingMode = "FIXED";
+  header.counterAxisSizingMode = "AUTO";
+  header.resize(Math.max(272, Number(width) - 48), 24);
+  header.fills = [];
+
+  const titleText = figma.createText();
+  titleText.fontName = { family: "Inter", style: "Bold" };
+  titleText.fontSize = 13;
+  titleText.fills = [{ type: "SOLID", color: { r: 0.65, g: 0.72, b: 0.85 } }];
+  titleText.characters = `${name || "Code Snippet"}  •  ${langUpper}`;
+  header.appendChild(titleText);
+  card.appendChild(header);
+
+  // Code body text
+  const codeText = figma.createText();
+  codeText.name = "Code Content";
+  codeText.fontName = { family: "Inter", style: "Regular" };
+  codeText.fontSize = 12;
+  codeText.lineHeight = { value: 19, unit: "PIXELS" };
+  codeText.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.92, b: 0.96 } }];
+  codeText.characters = String(code);
+  card.appendChild(codeText);
+  try {
+    codeText.layoutSizingHorizontal = "FILL";
+  } catch (e) {}
+
+  if (parentNode && "appendChild" in parentNode) {
+    parentNode.appendChild(card);
+  }
+  card.x = targetX;
+  card.y = targetY;
+
+  return {
+    success: true,
+    nodeId: card.id,
+    nodeName: card.name,
+    nodeType: card.type,
+    codeLanguage: langUpper,
+    x: card.x,
+    y: card.y,
+    width: card.width,
+    height: card.height,
+  };
+}
+
+/**
+ * 4. Update Code Block
+ */
+async function updateCodeBlock(params) {
+  const { nodeId, code, codeLanguage, name } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  if (name) node.name = name;
+
+  if (node.type === "CODE_BLOCK") {
+    if (code !== undefined) node.code = String(code);
+    if (codeLanguage !== undefined) node.codeLanguage = String(codeLanguage).toUpperCase();
+    return {
+      success: true,
+      nodeId: node.id,
+      nodeName: node.name,
+      nodeType: node.type,
+      codeLanguage: node.codeLanguage,
+    };
+  }
+
+  // Fallback Code Card Frame update
+  if ("children" in node && Array.isArray(node.children)) {
+    if (code !== undefined) {
+      try {
+        node.setPluginData("code", String(code));
+      } catch (e) {}
+      const contentNode = node.children.find((c) => c.name === "Code Content" && c.type === "TEXT");
+      if (contentNode) {
+        await loadFontCached(contentNode.fontName);
+        contentNode.characters = String(code);
+      }
+    }
+    if (codeLanguage !== undefined) {
+      try {
+        node.setPluginData("codeLanguage", String(codeLanguage).toUpperCase());
+      } catch (e) {}
+    }
+    return {
+      success: true,
+      nodeId: node.id,
+      nodeName: node.name,
+      nodeType: node.type,
+      codeLanguage: codeLanguage || node.getPluginData("codeLanguage") || "TYPESCRIPT",
+    };
+  }
+
+  throw new Error(`Node "${node.name}" (${node.type}) is not a CODE_BLOCK or Code Layer card`);
+}
+
+/**
+ * 5. Get Node CSS (Native node.getCSSAsync)
+ */
+async function getNodeCss(params) {
+  const { nodeId, includeChildren = false } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  async function extractSingleCss(n) {
+    let css = {};
+    if (typeof n.getCSSAsync === "function") {
+      try {
+        css = await n.getCSSAsync();
+      } catch (e) {}
+    }
+
+    const out = {
+      nodeId: n.id,
+      nodeName: n.name,
+      nodeType: n.type,
+      cssObject: css,
+    };
+    if ("inferredAutoLayout" in n && n.inferredAutoLayout) {
+      out.inferredAutoLayout = n.inferredAutoLayout;
+    }
+    if (n.boundVariables && Object.keys(n.boundVariables).length > 0) {
+      out.boundVariables = n.boundVariables;
+    }
+    return out;
+  }
+
+  const result = await extractSingleCss(node);
+  if (includeChildren && "children" in node && Array.isArray(node.children)) {
+    result.children = [];
+    for (const child of node.children) {
+      result.children.push(await extractSingleCss(child));
+    }
+  }
+
+  return result;
+}
+
+/**
+ * 6. Manage Dev Resources (GitHub / Storybook / Code Layer Links)
+ */
+async function manageDevResources(params) {
+  const {
+    nodeId,
+    action = "LIST",
+    url,
+    name,
+    newUrl,
+    includeChildren = false,
+  } = params || {};
+
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  const act = String(action).toUpperCase();
+
+  if (act === "ADD") {
+    if (!url) throw new Error("Missing url parameter for ADD dev resource");
+    if (typeof node.addDevResourceAsync !== "function") {
+      throw new Error(`Node "${node.name}" does not support addDevResourceAsync`);
+    }
+    await node.addDevResourceAsync(url, name);
+  } else if (act === "EDIT") {
+    if (!url) throw new Error("Missing url parameter (currentUrl) for EDIT dev resource");
+    if (typeof node.editDevResourceAsync !== "function") {
+      throw new Error(`Node "${node.name}" does not support editDevResourceAsync`);
+    }
+    const updateObj = {};
+    if (name !== undefined) updateObj.name = name;
+    if (newUrl !== undefined) updateObj.url = newUrl;
+    await node.editDevResourceAsync(url, updateObj);
+  } else if (act === "DELETE") {
+    if (!url) throw new Error("Missing url parameter for DELETE dev resource");
+    if (typeof node.deleteDevResourceAsync !== "function") {
+      throw new Error(`Node "${node.name}" does not support deleteDevResourceAsync`);
+    }
+    await node.deleteDevResourceAsync(url);
+  }
+
+  let devResources = [];
+  if (typeof node.getDevResourcesAsync === "function") {
+    try {
+      devResources = await node.getDevResourcesAsync({ includeChildren: Boolean(includeChildren) });
+    } catch (e) {}
+  }
+
+  return {
+    success: true,
+    action: act,
+    nodeId: node.id,
+    nodeName: node.name,
+    devResources,
+  };
+}
+
+/**
+ * 7. Set Markdown Spec (Annotations, Pinned Properties, Category, Description Markdown & Dev Status)
+ */
+async function setMarkdownSpec(params) {
+  const {
+    nodeId,
+    markdown,
+    pinnedProperties,
+    categoryId,
+    categoryName,
+    categoryColor = "BLUE",
+    appendAnnotation = false,
+    componentDescriptionMarkdown,
+    devStatus,
+    devStatusDescription,
+  } = params || {};
+
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+  const node = await getNodeByIdSafe(nodeId);
+  if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  let resolvedCategoryId = categoryId;
+  if (!resolvedCategoryId && categoryName && figma.annotations) {
+    try {
+      const categories = (await figma.annotations.getAnnotationCategoriesAsync()) || [];
+      const existing = categories.find(
+        (c) => c.label.toLowerCase() === String(categoryName).trim().toLowerCase()
+      );
+      if (existing) {
+        resolvedCategoryId = existing.id;
+      } else if (typeof figma.annotations.addAnnotationCategoryAsync === "function") {
+        const createdCat = await figma.annotations.addAnnotationCategoryAsync({
+          label: String(categoryName).trim(),
+          color: String(categoryColor).toUpperCase(),
+        });
+        if (createdCat) resolvedCategoryId = createdCat.id;
+      }
+    } catch (e) {}
+  }
+
+  // Update node.annotations if markdown or pinnedProperties or category provided
+  if (
+    (markdown !== undefined || pinnedProperties !== undefined || resolvedCategoryId !== undefined) &&
+    "annotations" in node
+  ) {
+    let normalizedMd = markdown;
+    if (
+      typeof normalizedMd === "string" &&
+      figma.util &&
+      typeof figma.util.normalizeMarkdown === "function"
+    ) {
+      try {
+        normalizedMd = figma.util.normalizeMarkdown(normalizedMd);
+      } catch (e) {}
+    }
+
+    const newAnnotation = {};
+    if (normalizedMd !== undefined) {
+      newAnnotation.labelMarkdown = normalizedMd;
+    }
+    if (Array.isArray(pinnedProperties) && pinnedProperties.length > 0) {
+      newAnnotation.properties = pinnedProperties.map((p) => ({
+        type: typeof p === "string" ? p : p.type,
+      }));
+    }
+    if (resolvedCategoryId) {
+      newAnnotation.categoryId = resolvedCategoryId;
+    }
+
+    const existingAnnotations = Array.isArray(node.annotations) ? [...node.annotations] : [];
+    node.annotations = appendAnnotation
+      ? [...existingAnnotations, newAnnotation]
+      : [newAnnotation];
+  }
+
+  // Update descriptionMarkdown on COMPONENT or COMPONENT_SET
+  const descMd = componentDescriptionMarkdown ?? (node.type === "COMPONENT" || node.type === "COMPONENT_SET" ? markdown : undefined);
+  if (descMd !== undefined && "descriptionMarkdown" in node) {
+    try {
+      node.descriptionMarkdown = descMd;
+    } catch (e) {}
+  }
+
+  // Update devStatus if requested
+  if (devStatus !== undefined && "devStatus" in node) {
+    try {
+      if (devStatus === "NONE" || devStatus === null) {
+        node.devStatus = null;
+      } else {
+        const statusObj = { type: devStatus };
+        if (devStatusDescription) statusObj.description = devStatusDescription;
+        node.devStatus = statusObj;
+      }
+    } catch (e) {}
+  }
+
+  return {
+    success: true,
+    nodeId: node.id,
+    nodeName: node.name,
+    nodeType: node.type,
+    categoryId: resolvedCategoryId || null,
+    annotations: node.annotations || [],
+    descriptionMarkdown: "descriptionMarkdown" in node ? node.descriptionMarkdown : null,
+    devStatus: "devStatus" in node ? node.devStatus : null,
+  };
+}
+
+/**
+ * 8. Get Node Specs (Read all Markdown Specs, Categories, Dev Resources & Measurements)
+ */
+async function getNodeSpecs(params) {
+  const { nodeId, includeChildren = true } = params || {};
+  if (!nodeId) throw new Error("Missing nodeId parameter");
+
+  const rootNode = await getNodeByIdSafe(nodeId);
+  if (!rootNode) throw new Error(`Node not found with ID: ${nodeId}`);
+
+  // Build category map
+  const categoryMap = {};
+  if (figma.annotations && typeof figma.annotations.getAnnotationCategoriesAsync === "function") {
+    try {
+      const cats = (await figma.annotations.getAnnotationCategoriesAsync()) || [];
+      for (const c of cats) {
+        categoryMap[c.id] = {
+          id: c.id,
+          label: c.label,
+          color: c.color,
+          isPreset: c.isPreset,
+        };
+      }
+    } catch (e) {}
+  }
+
+  async function inspectSingleNodeSpec(n) {
+    const rawAnnotations = Array.isArray(n.annotations) ? n.annotations : [];
+    const enrichedAnnotations = rawAnnotations.map((a) => ({
+      label: a.label || null,
+      labelMarkdown: a.labelMarkdown || null,
+      properties: a.properties || [],
+      categoryId: a.categoryId || null,
+      category: a.categoryId ? categoryMap[a.categoryId] || null : null,
+    }));
+
+    let devResources = [];
+    if (typeof n.getDevResourcesAsync === "function") {
+      try {
+        devResources = await n.getDevResourcesAsync({ includeChildren: false });
+      } catch (e) {}
+    }
+
+    return {
+      nodeId: n.id,
+      nodeName: n.name,
+      nodeType: n.type,
+      annotations: enrichedAnnotations,
+      description: "description" in n ? n.description : null,
+      descriptionMarkdown: "descriptionMarkdown" in n ? n.descriptionMarkdown : null,
+      devStatus: "devStatus" in n ? n.devStatus : null,
+      devResources,
+    };
+  }
+
+  const rootSpec = await inspectSingleNodeSpec(rootNode);
+  const childSpecs = [];
+
+  async function traverseChildren(container) {
+    if (!("children" in container) || !Array.isArray(container.children)) return;
+    for (const child of container.children) {
+      const hasAnnotations = Array.isArray(child.annotations) && child.annotations.length > 0;
+      const hasDesc = Boolean(child.descriptionMarkdown || child.description);
+      const hasStatus = Boolean(child.devStatus);
+      if (hasAnnotations || hasDesc || hasStatus) {
+        childSpecs.push(await inspectSingleNodeSpec(child));
+      }
+      await traverseChildren(child);
+    }
+  }
+
+  if (includeChildren) {
+    await traverseChildren(rootNode);
+  }
+
+  return {
+    node: rootSpec,
+    annotatedChildrenCount: childSpecs.length,
+    annotatedChildren: childSpecs,
+    availableCategories: Object.values(categoryMap),
+  };
+}
+
+/**
+ * 9. Manage Spec / Annotation Categories
+ */
+async function manageSpecCategories(params) {
+  const {
+    action = "LIST",
+    categoryId,
+    label,
+    color = "BLUE",
+  } = params || {};
+
+  if (!figma.annotations || typeof figma.annotations.getAnnotationCategoriesAsync !== "function") {
+    throw new Error("figma.annotations API is not available in this Figma client");
+  }
+
+  const act = String(action).toUpperCase();
+
+  if (act === "CREATE") {
+    if (!label) throw new Error("Missing label parameter for CREATE spec category");
+    const created = await figma.annotations.addAnnotationCategoryAsync({
+      label: String(label),
+      color: String(color).toUpperCase(),
+    });
+    return {
+      success: true,
+      action: act,
+      category: {
+        id: created.id,
+        label: created.label,
+        color: created.color,
+        isPreset: created.isPreset,
+      },
+    };
+  }
+
+  if (act === "UPDATE") {
+    if (!categoryId) throw new Error("Missing categoryId parameter for UPDATE spec category");
+    const cat = await figma.annotations.getAnnotationCategoryByIdAsync(categoryId);
+    if (!cat) throw new Error(`AnnotationCategory not found with ID: ${categoryId}`);
+    if (label !== undefined && typeof cat.setLabel === "function") cat.setLabel(String(label));
+    if (color !== undefined && typeof cat.setColor === "function") {
+      cat.setColor(String(color).toUpperCase());
+    }
+    return {
+      success: true,
+      action: act,
+      category: {
+        id: cat.id,
+        label: cat.label,
+        color: cat.color,
+        isPreset: cat.isPreset,
+      },
+    };
+  }
+
+  if (act === "DELETE") {
+    if (!categoryId) throw new Error("Missing categoryId parameter for DELETE spec category");
+    const cat = await figma.annotations.getAnnotationCategoryByIdAsync(categoryId);
+    if (!cat) throw new Error(`AnnotationCategory not found with ID: ${categoryId}`);
+    if (typeof cat.remove === "function") cat.remove();
+    return {
+      success: true,
+      action: act,
+      deletedCategoryId: categoryId,
+    };
+  }
+
+  const allCategories = (await figma.annotations.getAnnotationCategoriesAsync()) || [];
+  return {
+    success: true,
+    action: "LIST",
+    count: allCategories.length,
+    categories: allCategories.map((c) => ({
+      id: c.id,
+      label: c.label,
+      color: c.color,
+      isPreset: c.isPreset,
+    })),
+  };
+}
+
+/**
+ * 10. Generate Canvas Spec Card ('D'-style Visual Markdown Spec Document on Canvas)
+ */
+async function generateCanvasSpecCard(params) {
+  const {
+    targetNodeId,
+    title,
+    subtitle,
+    status = "READY_FOR_DEV",
+    overview,
+    sections = [],
+    codeSnippet,
+    autoExtractTargetSpecs = true,
+    bindToTargetAnnotation = true,
+    x,
+    y,
+    width = 520,
+    parentId,
+  } = params || {};
+
+  if (!title) throw new Error("Missing title parameter for Spec card");
+
+  let targetNode = null;
+  if (targetNodeId) {
+    targetNode = await getNodeByIdSafe(targetNodeId);
+    if (!targetNode) throw new Error(`Target node not found with ID: ${targetNodeId}`);
+  }
+
+  // Compile full Markdown string for AI / Dev Mode annotations
+  const mdLines = [`## ${title}`];
+  if (subtitle) mdLines.push(`*${subtitle}* — **Status:** \`${status}\``);
+  if (overview) mdLines.push(`\n${overview}`);
+
+  const allSections = Array.isArray(sections) ? [...sections] : [];
+
+  // Auto-extract target node anatomy & tokens if requested
+  if (targetNode && autoExtractTargetSpecs) {
+    const anatomyLines = [
+      `- **Node ID:** \`${targetNode.id}\` (${targetNode.type})`,
+      `- **Dimensions:** \`${Math.round(targetNode.width)}px × ${Math.round(targetNode.height)}px\``,
+    ];
+    if ("layoutMode" in targetNode && targetNode.layoutMode !== "NONE") {
+      anatomyLines.push(
+        `- **Auto Layout:** \`${targetNode.layoutMode}\` | Gap: \`${Math.round(
+          targetNode.itemSpacing || 0
+        )}px\` | Padding: \`${Math.round(targetNode.paddingTop || 0)}px ${Math.round(
+          targetNode.paddingRight || 0
+        )}px ${Math.round(targetNode.paddingBottom || 0)}px ${Math.round(
+          targetNode.paddingLeft || 0
+        )}px\``
+      );
+    }
+    if (typeof targetNode.cornerRadius === "number" && targetNode.cornerRadius > 0) {
+      anatomyLines.push(`- **Corner Radius:** \`${Math.round(targetNode.cornerRadius)}px\``);
+    }
+    if ("children" in targetNode && Array.isArray(targetNode.children)) {
+      anatomyLines.push(`- **Child Layers:** ${targetNode.children.length} direct children`);
+    }
+    allSections.unshift({
+      heading: "Component Anatomy & Layout Specs",
+      body: anatomyLines.join("\n"),
+    });
+  }
+
+  for (const sec of allSections) {
+    if (!sec || !sec.heading) continue;
+    mdLines.push(`\n## ${sec.heading}\n${sec.body || ""}`);
+  }
+
+  if (codeSnippet) {
+    mdLines.push(`\n## Implementation Reference\n\`\`\`tsx\n${codeSnippet}\n\`\`\``);
+  }
+
+  const compiledMarkdown = mdLines.join("\n");
+
+  // Bind compiled Markdown to targetNode's native annotations if requested
+  if (targetNode && bindToTargetAnnotation) {
+    try {
+      await setMarkdownSpec({
+        nodeId: targetNode.id,
+        markdown: compiledMarkdown,
+        categoryName: "Technical Spec",
+        categoryColor: "VIOLET",
+        devStatus: status === "READY_FOR_DEV" || status === "COMPLETED" ? status : undefined,
+      });
+    } catch (e) {}
+  }
+
+  // Build visual Spec Document Card on the canvas using our JSX builder
+  const statusColors = {
+    DRAFT: { bg: "#F3F4F6", text: "#4B5563" },
+    IN_REVIEW: { bg: "#FEF3C7", text: "#B45309" },
+    READY_FOR_DEV: { bg: "#DCFCE7", text: "#15803D" },
+    COMPLETED: { bg: "#DBEAFE", text: "#1D4ED8" },
+  };
+  const badgeColor = statusColors[status] || statusColors.READY_FOR_DEV;
+
+  const cardChildren = [
+    {
+      type: "AutoLayout",
+      props: {
+        name: "Spec Header",
+        direction: "vertical",
+        spacing: 8,
+        width: Number(width) - 56,
+      },
+      children: [
+        {
+          type: "AutoLayout",
+          props: {
+            name: "Badge Row",
+            direction: "horizontal",
+            spacing: 8,
+          },
+          children: [
+            {
+              type: "AutoLayout",
+              props: {
+                name: "Spec Tag",
+                padding: { top: 4, bottom: 4, left: 10, right: 10 },
+                fill: "#F3E8FF",
+                cornerRadius: 6,
+              },
+              children: [
+                {
+                  type: "Text",
+                  props: { fontSize: 11, fontWeight: "bold", fill: "#7E22CE" },
+                  children: ["FIGMA SPEC"],
+                },
+              ],
+            },
+            {
+              type: "AutoLayout",
+              props: {
+                name: "Status Pill",
+                padding: { top: 4, bottom: 4, left: 10, right: 10 },
+                fill: badgeColor.bg,
+                cornerRadius: 6,
+              },
+              children: [
+                {
+                  type: "Text",
+                  props: { fontSize: 11, fontWeight: "bold", fill: badgeColor.text },
+                  children: [String(status)],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "Text",
+          props: { fontSize: 22, fontWeight: "bold", fill: "#111827" },
+          children: [String(title)],
+        },
+        ...(subtitle
+          ? [
+              {
+                type: "Text",
+                props: { fontSize: 13, fill: "#6B7280" },
+                children: [String(subtitle)],
+              },
+            ]
+          : []),
+      ],
+    },
+  ];
+
+  if (overview) {
+    cardChildren.push({
+      type: "AutoLayout",
+      props: {
+        name: "Overview Box",
+        direction: "vertical",
+        padding: 14,
+        fill: "#F9FAFB",
+        cornerRadius: 8,
+        width: Number(width) - 56,
+      },
+      children: [
+        {
+          type: "Text",
+          props: { fontSize: 13, fill: "#374151", width: "fill-parent" },
+          children: [String(overview)],
+        },
+      ],
+    });
+  }
+
+  for (const sec of allSections) {
+    if (!sec || !sec.heading) continue;
+    cardChildren.push({
+      type: "AutoLayout",
+      props: {
+        name: `Section // ${sec.heading}`,
+        direction: "vertical",
+        spacing: 6,
+        width: Number(width) - 56,
+      },
+      children: [
+        {
+          type: "Text",
+          props: { fontSize: 14, fontWeight: "bold", fill: "#111827" },
+          children: [String(sec.heading)],
+        },
+        {
+          type: "Text",
+          props: { fontSize: 12, fill: "#4B5563", width: "fill-parent" },
+          children: [String(sec.body || "")],
+        },
+      ],
+    });
+  }
+
+  if (codeSnippet) {
+    cardChildren.push({
+      type: "AutoLayout",
+      props: {
+        name: "Code Reference Block",
+        direction: "vertical",
+        padding: 14,
+        fill: "#18181B",
+        cornerRadius: 8,
+        width: Number(width) - 56,
+      },
+      children: [
+        {
+          type: "Text",
+          props: { fontSize: 11, fill: "#E4E4E7", width: "fill-parent" },
+          children: [String(codeSnippet)],
+        },
+      ],
+    });
+  }
+
+  const cardAst = {
+    type: "AutoLayout",
+    props: {
+      name: `Spec // ${title}`,
+      direction: "vertical",
+      padding: 28,
+      spacing: 20,
+      fill: "#FFFFFF",
+      stroke: "#E5E7EB",
+      strokeWidth: 1,
+      cornerRadius: 16,
+      width: Number(width),
+    },
+    children: cardChildren,
+  };
+
+  let parentContainer = figma.currentPage;
+  if (parentId) {
+    const foundParent = await getNodeByIdSafe(parentId);
+    if (foundParent && "appendChild" in foundParent) parentContainer = foundParent;
+  } else if (targetNode && targetNode.parent && "appendChild" in targetNode.parent) {
+    parentContainer = targetNode.parent;
+  }
+
+  const specCardNode = await buildNativeNodeFromJsxAst(cardAst, parentContainer);
+
+  specCardNode.x =
+    typeof x === "number"
+      ? x
+      : targetNode
+      ? (targetNode.x ?? 0) + (targetNode.width ?? 0) + 80
+      : 0;
+  specCardNode.y = typeof y === "number" ? y : targetNode ? targetNode.y ?? 0 : 0;
+
+  try {
+    specCardNode.setPluginData("mcp_node_kind", "SPEC_CARD");
+    specCardNode.setPluginData("markdown", compiledMarkdown);
+  } catch (e) {}
+
+  return {
+    success: true,
+    specCardNodeId: specCardNode.id,
+    specCardName: specCardNode.name,
+    x: specCardNode.x,
+    y: specCardNode.y,
+    width: specCardNode.width,
+    height: specCardNode.height,
+    boundToTargetNodeId: targetNode ? targetNode.id : null,
+    compiledMarkdown,
+  };
+}
+
+// ============================================================================
+// BATCHING & PERFORMANCE HANDLERS (Phases 1 & 2)
+// ============================================================================
+
+const BATCH_CREATION_COMMANDS = new Set([
+  "create_rectangle",
+  "create_frame",
+  "create_text",
+  "create_ellipse",
+  "create_polygon",
+  "create_star",
+  "create_vector",
+  "create_line",
+  "create_component_instance",
+  "create_component_from_node",
+  "create_component_set",
+  "clone_node",
+  "set_svg",
+  "create_node_from_jsx",
+  "create_code_block",
+  "generate_canvas_spec_card",
+  "create_section",
+  "create_sticky",
+  "create_shape_with_text",
+  "create_connector",
+  "batch_create_tree",
+]);
+
+/**
+ * Recursively resolve "$ref:<stepIdOrIndex>.<path>" strings inside batch params
+ */
+function resolveBatchRefs(value, stepResultsByIndex, stepResultsById) {
+  if (typeof value === "string") {
+    const match = value.match(/^\$ref:([^.]+)\.(.+)$/);
+    if (!match) return value;
+    const key = match[1];
+    const pathParts = match[2].split(".");
+    let target = Object.prototype.hasOwnProperty.call(stepResultsById, key)
+      ? stepResultsById[key]
+      : /^\d+$/.test(key)
+      ? stepResultsByIndex[Number(key)]
+      : undefined;
+
+    if (target === undefined) {
+      throw new Error(`Unresolved batch $ref step "${key}" in "${value}"`);
+    }
+    for (let i = 0; i < pathParts.length; i++) {
+      if (target === null || target === undefined || typeof target !== "object") {
+        throw new Error(`Cannot read property "${pathParts[i]}" for batch $ref "${value}"`);
+      }
+      target = target[pathParts[i]];
+    }
+    if (target === undefined) {
+      throw new Error(`Property path "${match[2]}" resolved to undefined for batch $ref "${value}"`);
+    }
+    return target;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveBatchRefs(item, stepResultsByIndex, stepResultsById));
+  }
+
+  if (value && typeof value === "object") {
+    const out = {};
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      out[k] = resolveBatchRefs(value[k], stepResultsByIndex, stepResultsById);
+    }
+    return out;
+  }
+
+  return value;
+}
+
+/**
+ * Shared helper to configure Auto Layout properties on a frame/component node
+ */
+function applyAutoLayoutConfig(node, al) {
+  if (!al || typeof al !== "object" || !("layoutMode" in node)) return;
+
+  const rawMode = al.layoutMode || al.direction;
+  if (rawMode !== undefined) {
+    const modeUpper = String(rawMode).toUpperCase();
+    if (modeUpper === "NONE" || modeUpper === "HORIZONTAL" || modeUpper === "VERTICAL") {
+      node.layoutMode = modeUpper;
+    }
+  } else if (node.layoutMode === "NONE") {
+    node.layoutMode = "VERTICAL";
+  }
+
+  if (node.layoutMode === "NONE") return;
+
+  if (al.padding !== undefined) {
+    if (typeof al.padding === "number") {
+      node.paddingTop = al.padding;
+      node.paddingRight = al.padding;
+      node.paddingBottom = al.padding;
+      node.paddingLeft = al.padding;
+    } else if (typeof al.padding === "object") {
+      node.paddingTop = Number(al.padding.top ?? al.padding.vertical ?? 0);
+      node.paddingBottom = Number(al.padding.bottom ?? al.padding.vertical ?? 0);
+      node.paddingLeft = Number(al.padding.left ?? al.padding.horizontal ?? 0);
+      node.paddingRight = Number(al.padding.right ?? al.padding.horizontal ?? 0);
+    }
+  }
+  if (al.paddingTop !== undefined) node.paddingTop = Number(al.paddingTop);
+  if (al.paddingRight !== undefined) node.paddingRight = Number(al.paddingRight);
+  if (al.paddingBottom !== undefined) node.paddingBottom = Number(al.paddingBottom);
+  if (al.paddingLeft !== undefined) node.paddingLeft = Number(al.paddingLeft);
+
+  const spacing = al.itemSpacing !== undefined ? al.itemSpacing : al.spacing;
+  if (spacing !== undefined) node.itemSpacing = Number(spacing);
+
+  if (al.counterAxisSpacing !== undefined && "counterAxisSpacing" in node) {
+    node.counterAxisSpacing = Number(al.counterAxisSpacing);
+  }
+  if (al.primaryAxisAlignItems !== undefined) {
+    node.primaryAxisAlignItems = String(al.primaryAxisAlignItems).toUpperCase();
+  }
+  if (al.counterAxisAlignItems !== undefined) {
+    node.counterAxisAlignItems = String(al.counterAxisAlignItems).toUpperCase();
+  }
+  if (al.primaryAxisSizingMode !== undefined) {
+    node.primaryAxisSizingMode = String(al.primaryAxisSizingMode).toUpperCase();
+  }
+  if (al.counterAxisSizingMode !== undefined) {
+    node.counterAxisSizingMode = String(al.counterAxisSizingMode).toUpperCase();
+  }
+  if (al.layoutWrap !== undefined && "layoutWrap" in node) {
+    node.layoutWrap = String(al.layoutWrap).toUpperCase();
+  }
+}
+
+/**
+ * Apply horizontal/vertical auto-layout child sizing safely AFTER appending to parent
+ */
+function applyChildLayoutSizing(node, spec) {
+  if (!spec) return;
+  if (spec.layoutSizingHorizontal !== undefined && "layoutSizingHorizontal" in node) {
+    try {
+      node.layoutSizingHorizontal = String(spec.layoutSizingHorizontal).toUpperCase();
+    } catch (e) {}
+  }
+  if (spec.layoutSizingVertical !== undefined && "layoutSizingVertical" in node) {
+    try {
+      node.layoutSizingVertical = String(spec.layoutSizingVertical).toUpperCase();
+    } catch (e) {}
+  }
+}
+
+/**
+ * Pre-collect all fonts declared in a batch_create_tree spec
+ */
+function collectTreeFonts(nodeSpec, fontMap) {
+  if (!nodeSpec || typeof nodeSpec !== "object") return;
+  const nodeType = String(nodeSpec.type || "FRAME").toUpperCase();
+  if (nodeType === "TEXT") {
+    const family = String(nodeSpec.fontFamily || nodeSpec.fontName?.family || "Inter");
+    const style = String(nodeSpec.fontStyle || nodeSpec.fontName?.style || "Regular");
+    fontMap.set(`${family}::${style}`, { family, style });
+  }
+  if (Array.isArray(nodeSpec.children)) {
+    for (let i = 0; i < nodeSpec.children.length; i++) {
+      collectTreeFonts(nodeSpec.children[i], fontMap);
+    }
+  }
+}
+
+/**
+ * Recursively build nodes from a batch_create_tree spec
+ */
+async function buildBatchTreeNode(nodeSpec, parent, refs, counts) {
+  if (!nodeSpec || typeof nodeSpec !== "object") {
+    throw new Error("Invalid node specification in batch_create_tree");
+  }
+
+  const nodeType = String(nodeSpec.type || "FRAME").toUpperCase();
+  let node = null;
+
+  if (nodeType === "FRAME") {
+    node = figma.createFrame();
+    if (nodeSpec.fill === undefined) {
+      node.fills = [];
+    }
+  } else if (nodeType === "TEXT") {
+    node = figma.createText();
+    const family = String(nodeSpec.fontFamily || nodeSpec.fontName?.family || "Inter");
+    const style = String(nodeSpec.fontStyle || nodeSpec.fontName?.style || "Regular");
+    try {
+      await loadFontCached({ family, style });
+      node.fontName = { family, style };
+    } catch (e) {
+      await loadFontCached({ family: "Inter", style: "Regular" });
+      node.fontName = { family: "Inter", style: "Regular" };
+    }
+    if (nodeSpec.fontSize !== undefined) node.fontSize = Number(nodeSpec.fontSize);
+    if (nodeSpec.textStyleId !== undefined && "textStyleId" in node) {
+      try {
+        await node.setTextStyleIdAsync(String(nodeSpec.textStyleId));
+      } catch (e) {
+        try {
+          node.textStyleId = String(nodeSpec.textStyleId);
+        } catch (e2) {}
+      }
+    }
+    node.characters = nodeSpec.text !== undefined ? String(nodeSpec.text) : "";
+    if (nodeSpec.textAlignHorizontal !== undefined) {
+      node.textAlignHorizontal = String(nodeSpec.textAlignHorizontal).toUpperCase();
+    }
+    if (nodeSpec.lineHeight !== undefined) {
+      node.lineHeight =
+        typeof nodeSpec.lineHeight === "number"
+          ? { value: nodeSpec.lineHeight, unit: "PIXELS" }
+          : nodeSpec.lineHeight;
+    }
+    if (nodeSpec.letterSpacing !== undefined) {
+      node.letterSpacing =
+        typeof nodeSpec.letterSpacing === "number"
+          ? { value: nodeSpec.letterSpacing, unit: "PIXELS" }
+          : nodeSpec.letterSpacing;
+    }
+  } else if (nodeType === "RECTANGLE") {
+    node = figma.createRectangle();
+  } else if (nodeType === "ELLIPSE") {
+    node = figma.createEllipse();
+  } else if (nodeType === "SVG") {
+    if (!nodeSpec.svg) {
+      throw new Error("SVG node in batch_create_tree requires an svg string property");
+    }
+    node = figma.createNodeFromSvg(String(nodeSpec.svg));
+  } else if (nodeType === "INSTANCE") {
+    let component = null;
+    if (nodeSpec.componentNodeId) {
+      component = await getNodeByIdSafe(String(nodeSpec.componentNodeId));
+    } else if (nodeSpec.componentKey) {
+      component = await figma.importComponentByKeyAsync(String(nodeSpec.componentKey));
+    }
+    if (!component || typeof component.createInstance !== "function") {
+      throw new Error("INSTANCE node requires a valid componentNodeId or componentKey");
+    }
+    node = component.createInstance();
+  } else {
+    throw new Error(`Unsupported node type "${nodeType}" in batch_create_tree`);
+  }
+
+  if (nodeSpec.name !== undefined) {
+    node.name = String(nodeSpec.name);
+  }
+
+  // Apply Auto Layout before resizing so HUG/AUTO behaves properly
+  if (nodeSpec.autoLayout) {
+    applyAutoLayoutConfig(node, nodeSpec.autoLayout);
+  }
+
+  // Size
+  if (
+    (nodeSpec.width !== undefined || nodeSpec.height !== undefined) &&
+    "resize" in node
+  ) {
+    const targetW = nodeSpec.width !== undefined ? Number(nodeSpec.width) : node.width;
+    const targetH = nodeSpec.height !== undefined ? Number(nodeSpec.height) : node.height;
+    node.resize(Math.max(1, targetW), Math.max(1, targetH));
+  }
+
+  // Fill
+  if (nodeSpec.fill !== undefined && "fills" in node) {
+    if (Array.isArray(nodeSpec.fill)) {
+      node.fills = nodeSpec.fill;
+    } else {
+      const paint = parseColorInput(nodeSpec.fill);
+      if (paint) node.fills = [paint];
+    }
+  }
+
+  // Stroke
+  if (nodeSpec.stroke !== undefined && "strokes" in node) {
+    if (Array.isArray(nodeSpec.stroke)) {
+      node.strokes = nodeSpec.stroke;
+    } else {
+      const sPaint = parseColorInput(nodeSpec.stroke);
+      if (sPaint) node.strokes = [sPaint];
+    }
+  }
+  if (nodeSpec.strokeWeight !== undefined && "strokeWeight" in node) {
+    node.strokeWeight = Number(nodeSpec.strokeWeight);
+  }
+
+  // Corner radius, opacity, visibility, clipsContent, effects
+  if (nodeSpec.cornerRadius !== undefined && "cornerRadius" in node) {
+    node.cornerRadius = Number(nodeSpec.cornerRadius);
+  }
+  if (nodeSpec.opacity !== undefined && "opacity" in node) {
+    node.opacity = Number(nodeSpec.opacity);
+  }
+  if (nodeSpec.visible !== undefined && "visible" in node) {
+    node.visible = Boolean(nodeSpec.visible);
+  }
+  if (nodeSpec.clipsContent !== undefined && "clipsContent" in node) {
+    node.clipsContent = Boolean(nodeSpec.clipsContent);
+  }
+  if (Array.isArray(nodeSpec.effects) && "effects" in node) {
+    node.effects = nodeSpec.effects;
+  }
+
+  // Position
+  if (nodeSpec.x !== undefined) node.x = Number(nodeSpec.x);
+  if (nodeSpec.y !== undefined) node.y = Number(nodeSpec.y);
+
+  // Append to parent FIRST, then apply child auto-layout sizing
+  if (parent && "appendChild" in parent) {
+    parent.appendChild(node);
+  }
+  applyChildLayoutSizing(node, nodeSpec);
+
+  if (nodeSpec.ref !== undefined) {
+    refs[String(nodeSpec.ref)] = node.id;
+  }
+  counts.created += 1;
+
+  if (Array.isArray(nodeSpec.children) && "appendChild" in node) {
+    for (let i = 0; i < nodeSpec.children.length; i++) {
+      await buildBatchTreeNode(nodeSpec.children[i], node, refs, counts);
+    }
+  }
+
+  return node;
+}
+
+/**
+ * 1. batch_execute: Sequential command pipeline with $ref chaining and rollback
+ */
+async function batchExecute(params) {
+  const {
+    steps,
+    stopOnError = true,
+    rollbackOnError = false,
+    compact = true,
+    commandId,
+  } = params || {};
+
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new Error("batch_execute requires a non-empty steps array");
+  }
+
+  const prevCache = _batchNodeCache;
+  _batchNodeCache = new Map();
+
+  const stepResultsByIndex = {};
+  const stepResultsById = {};
+  const createdNodeIds = [];
+  const results = [];
+  let completedSteps = 0;
+  let failedCount = 0;
+  let rolledBack = false;
+
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i] || {};
+      const stepCmd = step.command;
+      const stepId = step.id;
+
+      if (!stepCmd || typeof stepCmd !== "string") {
+        throw new Error(`Step ${i} is missing a valid command string`);
+      }
+      if (stepCmd === "batch_execute") {
+        throw new Error(`Step ${i} cannot call nested batch_execute`);
+      }
+      if (stepCmd === "set_current_page") {
+        throw new Error(`Step ${i} cannot call blocked stateful command "set_current_page"`);
+      }
+
+      try {
+        const resolvedParams = resolveBatchRefs(
+          step.params || {},
+          stepResultsByIndex,
+          stepResultsById
+        );
+        const rawResult = await handleCommand(stepCmd, resolvedParams);
+
+        stepResultsByIndex[i] = rawResult;
+        if (stepId) {
+          stepResultsById[stepId] = rawResult;
+        }
+
+        if (
+          rawResult &&
+          typeof rawResult === "object" &&
+          typeof rawResult.id === "string" &&
+          BATCH_CREATION_COMMANDS.has(stepCmd)
+        ) {
+          createdNodeIds.push(rawResult.id);
+        } else if (
+          rawResult &&
+          typeof rawResult === "object" &&
+          typeof rawResult.rootId === "string"
+        ) {
+          createdNodeIds.push(rawResult.rootId);
+        }
+
+        let formattedResult = rawResult;
+        if (compact && rawResult && typeof rawResult === "object") {
+          if (typeof rawResult.id === "string") {
+            formattedResult = {
+              id: rawResult.id,
+              name: rawResult.name,
+              type: rawResult.type,
+            };
+          } else if (typeof rawResult.rootId === "string") {
+            formattedResult = {
+              rootId: rawResult.rootId,
+              rootName: rawResult.rootName,
+              nodesCreated: rawResult.nodesCreated,
+              refs: rawResult.refs,
+            };
+          } else if (Array.isArray(rawResult.clones)) {
+            formattedResult = {
+              createdCount: rawResult.createdCount,
+              cloneIds: rawResult.clones.map((c) => c.id),
+            };
+          }
+        }
+
+        results.push({
+          index: i,
+          id: stepId,
+          command: stepCmd,
+          ok: true,
+          result: formattedResult,
+        });
+        completedSteps += 1;
+      } catch (err) {
+        failedCount += 1;
+        results.push({
+          index: i,
+          id: stepId,
+          command: stepCmd,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (stopOnError) {
+          break;
+        }
+      }
+
+      if ((i + 1) % 10 === 0 && i + 1 < steps.length) {
+        sendProgressUpdate(
+          commandId || "batch_execute",
+          "batch_execute",
+          "in_progress",
+          Math.round(((i + 1) / steps.length) * 100),
+          steps.length,
+          i + 1,
+          `Executed ${i + 1}/${steps.length} batch steps`
+        );
+      }
+    }
+
+    if (failedCount > 0 && rollbackOnError && createdNodeIds.length > 0) {
+      for (let j = createdNodeIds.length - 1; j >= 0; j--) {
+        try {
+          const n = await getNodeByIdSafe(createdNodeIds[j]);
+          if (n && !n.removed && typeof n.remove === "function") {
+            n.remove();
+          }
+        } catch (e) {}
+      }
+      rolledBack = true;
+    }
+
+    return {
+      success: failedCount === 0,
+      totalSteps: steps.length,
+      completedSteps,
+      failedCount,
+      rolledBack,
+      results,
+    };
+  } finally {
+    _batchNodeCache = prevCache || null;
+  }
+}
+
+/**
+ * 2. batch_create_tree: Declarative nested JSON node builder
+ */
+async function batchCreateTree(params) {
+  const { parentId, tree, x, y } = params || {};
+  if (!parentId) throw new Error("Missing parentId parameter");
+  if (!tree || typeof tree !== "object") throw new Error("Missing tree specification");
+
+  const prevCache = _batchNodeCache;
+  _batchNodeCache = new Map();
+
+  try {
+    const parent = await getNodeByIdSafe(parentId);
+    if (!parent) {
+      throw new Error(`Parent node not found with ID: ${parentId}`);
+    }
+    if (!("appendChild" in parent)) {
+      throw new Error(`Parent node ${parentId} (${parent.type}) cannot contain child nodes`);
+    }
+
+    const fontMap = new Map();
+    fontMap.set("Inter::Regular", { family: "Inter", style: "Regular" });
+    collectTreeFonts(tree, fontMap);
+
+    await Promise.all(
+      Array.from(fontMap.values()).map((fontName) =>
+        loadFontCached(fontName).catch(() => loadFontCached({ family: "Inter", style: "Regular" }))
+      )
+    );
+
+    const refs = {};
+    const counts = { created: 0 };
+    const rootTreeSpec =
+      x !== undefined || y !== undefined
+        ? Object.assign({}, tree, {
+            ...(x !== undefined ? { x } : {}),
+            ...(y !== undefined ? { y } : {}),
+          })
+        : tree;
+
+    const rootNode = await buildBatchTreeNode(rootTreeSpec, parent, refs, counts);
+
+    return {
+      success: true,
+      rootId: rootNode.id,
+      rootName: rootNode.name,
+      rootType: rootNode.type,
+      parentId: parent.id,
+      nodesCreated: counts.created,
+      refs,
+    };
+  } finally {
+    _batchNodeCache = prevCache || null;
+  }
+}
+
+/**
+ * 3. batch_modify_nodes: Bulk property updater across many nodes
+ */
+async function batchModifyNodes(params) {
+  const { updates, stopOnError = false, commandId } = params || {};
+  if (!Array.isArray(updates) || updates.length === 0) {
+    throw new Error("batch_modify_nodes requires a non-empty updates array");
+  }
+
+  const prevCache = _batchNodeCache;
+  _batchNodeCache = new Map();
+
+  try {
+    // Pre-load explicitly requested fontNames in parallel
+    const requestedFonts = new Map();
+    for (let i = 0; i < updates.length; i++) {
+      const u = updates[i];
+      if (u && u.fontName && u.fontName.family) {
+        const key = `${u.fontName.family}::${u.fontName.style || "Regular"}`;
+        requestedFonts.set(key, {
+          family: u.fontName.family,
+          style: u.fontName.style || "Regular",
+        });
+      }
+    }
+    if (requestedFonts.size > 0) {
+      await Promise.all(
+        Array.from(requestedFonts.values()).map((f) => loadFontCached(f).catch(() => {}))
+      );
+    }
+
+    const results = [];
+    let updatedCount = 0;
+    let failedCount = 0;
+
+    for (let i = 0; i < updates.length; i++) {
+      const u = updates[i] || {};
+      try {
+        if (!u.nodeId) {
+          throw new Error(`Update at index ${i} is missing nodeId`);
+        }
+        const node = await getNodeByIdSafe(u.nodeId);
+        if (!node || node.removed) {
+          throw new Error(`Node not found with ID: ${u.nodeId}`);
+        }
+
+        if (u.name !== undefined) node.name = String(u.name);
+        if (u.x !== undefined) node.x = Number(u.x);
+        if (u.y !== undefined) node.y = Number(u.y);
+
+        if (u.autoLayout) {
+          applyAutoLayoutConfig(node, u.autoLayout);
+        }
+
+        if ((u.width !== undefined || u.height !== undefined) && "resize" in node) {
+          const targetW = u.width !== undefined ? Number(u.width) : node.width;
+          const targetH = u.height !== undefined ? Number(u.height) : node.height;
+          node.resize(Math.max(1, targetW), Math.max(1, targetH));
+        }
+
+        if (u.fillColor !== undefined && "fills" in node) {
+          if (Array.isArray(u.fillColor)) {
+            node.fills = u.fillColor;
+          } else {
+            const fillPaint = parseColorInput(u.fillColor);
+            if (!fillPaint) {
+              throw new Error(`Invalid fillColor for node ${u.nodeId}`);
+            }
+            node.fills = [fillPaint];
+          }
+        }
+
+        if (u.strokeColor !== undefined && "strokes" in node) {
+          if (Array.isArray(u.strokeColor)) {
+            node.strokes = u.strokeColor;
+          } else {
+            const strokePaint = parseColorInput(u.strokeColor);
+            if (!strokePaint) {
+              throw new Error(`Invalid strokeColor for node ${u.nodeId}`);
+            }
+            node.strokes = [strokePaint];
+          }
+        }
+
+        if (u.strokeWeight !== undefined && "strokeWeight" in node) {
+          node.strokeWeight = Number(u.strokeWeight);
+        }
+        if (u.cornerRadius !== undefined && "cornerRadius" in node) {
+          node.cornerRadius = Number(u.cornerRadius);
+        }
+        if (u.opacity !== undefined && "opacity" in node) {
+          node.opacity = Number(u.opacity);
+        }
+        if (u.visible !== undefined && "visible" in node) {
+          node.visible = Boolean(u.visible);
+        }
+        if (u.clipsContent !== undefined && "clipsContent" in node) {
+          node.clipsContent = Boolean(u.clipsContent);
+        }
+
+        applyChildLayoutSizing(node, u);
+
+        // Text-specific updates
+        if (node.type === "TEXT") {
+          const needsFontLoad =
+            u.text !== undefined ||
+            u.fontSize !== undefined ||
+            u.fontName !== undefined ||
+            u.textAlignHorizontal !== undefined;
+
+          if (needsFontLoad) {
+            if (u.fontName && u.fontName.family) {
+              const targetFont = {
+                family: String(u.fontName.family),
+                style: String(u.fontName.style || "Regular"),
+              };
+              await loadFontCached(targetFont);
+              node.fontName = targetFont;
+            } else if (node.fontName !== figma.mixed) {
+              await loadFontCached(node.fontName);
+            } else {
+              const segFonts = node.getStyledTextSegments(["fontName"]);
+              for (let s = 0; s < segFonts.length; s++) {
+                await loadFontCached(segFonts[s].fontName);
+              }
+            }
+          }
+
+          if (u.textStyleId !== undefined) {
+            await node.setTextStyleIdAsync(String(u.textStyleId));
+          }
+          if (u.fontSize !== undefined) {
+            node.fontSize = Number(u.fontSize);
+          }
+          if (u.textAlignHorizontal !== undefined) {
+            node.textAlignHorizontal = String(u.textAlignHorizontal).toUpperCase();
+          }
+          if (u.text !== undefined) {
+            node.characters = String(u.text);
+          }
+        }
+
+        updatedCount += 1;
+        results.push({ nodeId: node.id, name: node.name, ok: true });
+      } catch (err) {
+        failedCount += 1;
+        results.push({
+          nodeId: u.nodeId,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (stopOnError) {
+          break;
+        }
+      }
+
+      if ((i + 1) % 10 === 0 && i + 1 < updates.length) {
+        sendProgressUpdate(
+          commandId || "batch_modify_nodes",
+          "batch_modify_nodes",
+          "in_progress",
+          Math.round(((i + 1) / updates.length) * 100),
+          updates.length,
+          i + 1,
+          `Modified ${i + 1}/${updates.length} nodes`
+        );
+      }
+    }
+
+    return {
+      success: failedCount === 0,
+      total: updates.length,
+      updatedCount,
+      failedCount,
+      results,
+    };
+  } finally {
+    _batchNodeCache = prevCache || null;
+  }
+}
+
+/**
+ * 4. batch_delete_nodes: Bulk delete nodes by ID
+ */
+async function batchDeleteNodes(params) {
+  const { nodeIds } = params || {};
+  if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
+    throw new Error("batch_delete_nodes requires a non-empty nodeIds array");
+  }
+
+  let deletedCount = 0;
+  const deletedIds = [];
+  const notFoundIds = [];
+  const errors = [];
+
+  for (let i = 0; i < nodeIds.length; i++) {
+    const id = nodeIds[i];
+    try {
+      const node = await getNodeByIdSafe(id);
+      if (!node || node.removed) {
+        notFoundIds.push(id);
+        continue;
+      }
+      node.remove();
+      deletedCount += 1;
+      deletedIds.push(id);
+    } catch (err) {
+      errors.push({
+        nodeId: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return {
+    success: errors.length === 0,
+    requested: nodeIds.length,
+    deletedCount,
+    deletedIds,
+    notFoundIds,
+    errors,
+  };
+}
+
+/**
+ * Recursively find descendant TEXT nodes inside a container for textOverrides
+ */
+function findTextNodesByName(root, targetMap) {
+  if (!root) return;
+  if (root.type === "TEXT" && !targetMap.has(root.name)) {
+    targetMap.set(root.name, root);
+  }
+  if ("children" in root && Array.isArray(root.children)) {
+    for (let i = 0; i < root.children.length; i++) {
+      findTextNodesByName(root.children[i], targetMap);
+    }
+  }
+}
+
+/**
+ * 5. batch_clone_and_place: Clone a node N times into parentId with overrides
+ */
+async function batchCloneAndPlace(params) {
+  const { sourceNodeId, parentId, items, commandId } = params || {};
+  if (!sourceNodeId) throw new Error("Missing sourceNodeId parameter");
+  if (!parentId) throw new Error("Missing parentId parameter");
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error("batch_clone_and_place requires a non-empty items array");
+  }
+
+  const prevCache = _batchNodeCache;
+  _batchNodeCache = new Map();
+
+  try {
+    const sourceNode = await getNodeByIdSafe(sourceNodeId);
+    if (!sourceNode || sourceNode.removed) {
+      throw new Error(`Source node not found with ID: ${sourceNodeId}`);
+    }
+    if (typeof sourceNode.clone !== "function") {
+      throw new Error(`Node ${sourceNodeId} does not support clone()`);
+    }
+
+    const parent = await getNodeByIdSafe(parentId);
+    if (!parent || parent.removed) {
+      throw new Error(`Parent node not found with ID: ${parentId}`);
+    }
+    if (!("appendChild" in parent)) {
+      throw new Error(`Parent node ${parentId} (${parent.type}) cannot contain child nodes`);
+    }
+
+    const clones = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i] || {};
+      const clone = sourceNode.clone();
+      parent.appendChild(clone);
+
+      if (item.name !== undefined) clone.name = String(item.name);
+      if (item.x !== undefined) clone.x = Number(item.x);
+      if (item.y !== undefined) clone.y = Number(item.y);
+
+      if ((item.width !== undefined || item.height !== undefined) && "resize" in clone) {
+        const w = item.width !== undefined ? Number(item.width) : clone.width;
+        const h = item.height !== undefined ? Number(item.height) : clone.height;
+        clone.resize(Math.max(1, w), Math.max(1, h));
+      }
+
+      if (
+        item.variantProperties &&
+        typeof item.variantProperties === "object" &&
+        clone.type === "INSTANCE" &&
+        typeof clone.setProperties === "function"
+      ) {
+        clone.setProperties(item.variantProperties);
+      }
+
+      if (item.textOverrides && typeof item.textOverrides === "object") {
+        const textMap = new Map();
+        findTextNodesByName(clone, textMap);
+        const overrideNames = Object.keys(item.textOverrides);
+        for (let t = 0; t < overrideNames.length; t++) {
+          const textLayerName = overrideNames[t];
+          const textNode = textMap.get(textLayerName);
+          if (textNode) {
+            if (textNode.fontName !== figma.mixed) {
+              await loadFontCached(textNode.fontName);
+            } else {
+              const segFonts = textNode.getStyledTextSegments(["fontName"]);
+              for (let s = 0; s < segFonts.length; s++) {
+                await loadFontCached(segFonts[s].fontName);
+              }
+            }
+            textNode.characters = String(item.textOverrides[textLayerName]);
+          }
+        }
+      }
+
+      clones.push({
+        id: clone.id,
+        name: clone.name,
+        x: clone.x,
+        y: clone.y,
+      });
+
+      if ((i + 1) % 10 === 0 && i + 1 < items.length) {
+        sendProgressUpdate(
+          commandId || "batch_clone_and_place",
+          "batch_clone_and_place",
+          "in_progress",
+          Math.round(((i + 1) / items.length) * 100),
+          items.length,
+          i + 1,
+          `Cloned ${i + 1}/${items.length} items`
+        );
+      }
+    }
+
+    return {
+      success: true,
+      sourceNodeId: sourceNode.id,
+      parentId: parent.id,
+      createdCount: clones.length,
+      clones,
+    };
+  } finally {
+    _batchNodeCache = prevCache || null;
+  }
+}

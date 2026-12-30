@@ -68,9 +68,9 @@ export function registerPrompts(server: McpServer): void {
      * Smaller for helper text/links
 
 8. Best Practices:
-   - Verify each creation with get_node_info()
-   - Use parentId to maintain proper hierarchy
-   - Group related elements together in frames
+   - Prefer batch_create_tree, batch_modify_nodes, and batch_execute over multiple single-node calls (faster and uses far fewer tokens)
+   - Use get_node_info with depth/fields and get_styles/get_local_components/get_variables with search/limit filters
+   - Verify creations with get_node_info() and use parentId for hierarchy
    - Keep consistent spacing and alignment
 
 Example Login Screen Structure:

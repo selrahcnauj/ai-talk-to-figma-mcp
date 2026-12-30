@@ -40,6 +40,7 @@ export function registerTextTools(server: McpServer): void {
               text: `Error setting text content: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -148,6 +149,7 @@ export function registerTextTools(server: McpServer): void {
               text: `Error setting multiple text contents: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -185,7 +187,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting font name: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -221,7 +224,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting font size: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -257,7 +261,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting font weight: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -295,7 +300,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting letter spacing: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -333,7 +339,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting line height: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -369,7 +376,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting paragraph spacing: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -405,7 +413,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting text case: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -441,7 +450,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting text decoration: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -477,7 +487,7 @@ export function registerTextTools(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result, null, 2)
+              text: JSON.stringify(result)
             }
           ]
         };
@@ -488,7 +498,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error getting styled text segments: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -524,7 +535,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting text style: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -560,7 +572,8 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error loading font: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -598,7 +611,56 @@ export function registerTextTools(server: McpServer): void {
               type: "text",
               text: `Error setting text alignment: ${error instanceof Error ? error.message : String(error)}`
             }
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // Set Text Hyperlink Tool
+  server.tool(
+    "set_text_hyperlink",
+    "Set or remove a clickable hyperlink (URL or internal Figma NODE/page) on a text node or character range in Figma",
+    {
+      nodeId: z.string().describe("The ID of the text node to modify"),
+      type: z.enum(["URL", "NODE", "NONE"]).describe("Hyperlink type: 'URL' for web/Figma URLs, 'NODE' for internal Figma node/page IDs, or 'NONE' to remove"),
+      value: z.string().optional().describe("Target URL (for type='URL') or Figma node/page ID like '0:1' (for type='NODE'). Omit when type='NONE'."),
+      start: z.coerce.number().int().min(0).optional().describe("Optional start character index for partial text hyperlink"),
+      end: z.coerce.number().int().min(0).optional().describe("Optional end character index (exclusive) for partial text hyperlink"),
+      underline: z.boolean().optional().describe("Apply underline decoration when setting a hyperlink (default: true)"),
+    },
+    async ({ nodeId, type, value, start, end, underline }) => {
+      try {
+        const result = await sendCommandToFigma("set_text_hyperlink", {
+          nodeId,
+          type,
+          value,
+          start,
+          end,
+          underline
+        });
+        const typedResult = result as { name: string, hyperlink: { type: string, value: string } | null };
+        const actionDesc = typedResult.hyperlink
+          ? `to ${typedResult.hyperlink.type}:${typedResult.hyperlink.value}`
+          : "removed";
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Updated hyperlink on node "${typedResult.name}" (${actionDesc})`
+            }
           ]
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error setting text hyperlink: ${error instanceof Error ? error.message : String(error)}`
+            }
+          ],
+          isError: true,
         };
       }
     }

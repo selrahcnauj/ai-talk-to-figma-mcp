@@ -11,17 +11,70 @@ export function registerVariableTools(server: McpServer): void {
   // Get Variables Tool
   server.tool(
     "get_variables",
-    "List all variable collections and their variables in the current Figma file. Returns collections with their modes and variables.",
-    {},
-    async () => {
+    "List variable collections and their variables in the current Figma file with optional filtering.",
+    {
+      collection: z
+        .string()
+        .optional()
+        .describe("Case-insensitive substring filter on collection name or ID"),
+      search: z
+        .string()
+        .optional()
+        .describe("Case-insensitive substring filter on variable name"),
+      resolvedType: z
+        .enum(["COLOR", "FLOAT", "STRING", "BOOLEAN"])
+        .optional()
+        .describe("Filter variables by resolvedType"),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max variables to return per collection"),
+    },
+    async ({ collection, search, resolvedType, limit }) => {
       try {
         const result = await sendCommandToFigma("get_variables", {});
         const typedResult = result as { collections: any[] };
+        const rawCollections = Array.isArray(typedResult?.collections)
+          ? typedResult.collections
+          : [];
+        const cq = collection ? collection.toLowerCase() : null;
+        const vq = search ? search.toLowerCase() : null;
+
+        const filteredCollections = rawCollections
+          .filter((col) =>
+            !cq
+              ? true
+              : String(col?.name || "").toLowerCase().includes(cq) ||
+                String(col?.id || "").toLowerCase().includes(cq)
+          )
+          .map((col) => {
+            let vars = Array.isArray(col?.variables) ? col.variables : [];
+            if (resolvedType) {
+              vars = vars.filter((v: any) => v?.resolvedType === resolvedType);
+            }
+            if (vq) {
+              vars = vars.filter((v: any) =>
+                String(v?.name || "").toLowerCase().includes(vq)
+              );
+            }
+            if (limit !== undefined) {
+              vars = vars.slice(0, limit);
+            }
+            return {
+              id: col.id,
+              name: col.name,
+              modes: col.modes,
+              variables: vars,
+            };
+          });
+
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(typedResult, null, 2),
+              text: JSON.stringify({ collections: filteredCollections }),
             },
           ],
         };
@@ -33,6 +86,7 @@ export function registerVariableTools(server: McpServer): void {
               text: `Error getting variables: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -77,6 +131,7 @@ export function registerVariableTools(server: McpServer): void {
               text: `Error setting variable: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -115,6 +170,7 @@ export function registerVariableTools(server: McpServer): void {
               text: `Error applying variable to node: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -153,6 +209,7 @@ export function registerVariableTools(server: McpServer): void {
               text: `Error switching variable mode: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }

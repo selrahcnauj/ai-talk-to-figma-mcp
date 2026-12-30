@@ -25,16 +25,61 @@ export function registerFigJamTools(server: McpServer): void {
    */
   server.tool(
     "get_figjam_elements",
-    "Get all FigJam-specific elements (stickies, connectors, shapes with text, sections, stamps) on the current page. Use this to read the contents of a FigJam board.",
-    {},
-    async () => {
+    "Get FigJam elements (stickies, connectors, shapes with text, sections, stamps) on the current page with optional type, search, and limit filters.",
+    {
+      type: z
+        .enum(["ALL", "STICKY", "CONNECTOR", "SHAPE_WITH_TEXT", "SECTION", "STAMP"])
+        .optional()
+        .default("ALL")
+        .describe("Element type filter (default: 'ALL')"),
+      search: z
+        .string()
+        .optional()
+        .describe("Case-insensitive filter on element text or name"),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max items to return per element category"),
+    },
+    async ({ type = "ALL", search, limit }) => {
       try {
-        const result = await sendCommandToFigma("get_figjam_elements", {});
+        const result = (await sendCommandToFigma("get_figjam_elements", {})) as Record<string, any>;
+        if (result && typeof result === "object" && (type !== "ALL" || search || limit !== undefined)) {
+          const typeToKey: Record<string, string> = {
+            STICKY: "stickies",
+            CONNECTOR: "connectors",
+            SHAPE_WITH_TEXT: "shapesWithText",
+            SECTION: "sections",
+            STAMP: "stamps",
+          };
+          const q = search ? search.toLowerCase() : null;
+          const keys = type === "ALL" ? Object.values(typeToKey) : [typeToKey[type]].filter(Boolean);
+          const filtered: Record<string, any> = {};
+          for (const k of keys) {
+            if (!Array.isArray(result[k])) continue;
+            let list = result[k];
+            if (q) {
+              list = list.filter(
+                (item: any) =>
+                  String(item?.text || "").toLowerCase().includes(q) ||
+                  String(item?.name || "").toLowerCase().includes(q)
+              );
+            }
+            if (limit !== undefined) list = list.slice(0, limit);
+            filtered[k] = list;
+          }
+          return {
+            content: [{ type: "text", text: JSON.stringify(filtered) }],
+          };
+        }
+
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify(result),
             },
           ],
         };
@@ -46,6 +91,7 @@ export function registerFigJamTools(server: McpServer): void {
               text: `Error getting FigJam elements: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -117,6 +163,7 @@ export function registerFigJamTools(server: McpServer): void {
               text: `Error creating sticky note: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -154,6 +201,7 @@ export function registerFigJamTools(server: McpServer): void {
               text: `Error updating sticky note text: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -228,6 +276,7 @@ export function registerFigJamTools(server: McpServer): void {
               text: `Error creating shape with text: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -339,6 +388,7 @@ export function registerFigJamTools(server: McpServer): void {
               text: `Error creating connector: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -397,6 +447,7 @@ export function registerFigJamTools(server: McpServer): void {
               text: `Error creating section: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }

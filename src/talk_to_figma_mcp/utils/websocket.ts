@@ -7,11 +7,142 @@ import { FigmaCommand, FigmaResponse, CommandProgressUpdate, PendingRequest, Pro
 // WebSocket connection and request tracking
 let ws: WebSocket | null = null;
 let currentChannel: string | null = null;
+let lastJoinedChannel: string | null = null;
 
 // Stable session ID for this MCP process — survives reconnections.
 // Sent in join messages so the server can deduplicate reconnecting agents
 // (e.g., after context compaction) instead of counting them as separate agents.
 const SESSION_ID = `mcp_${process.pid}_${Date.now()}`;
+
+export interface AgentIdentity {
+  id: string;
+  name: string;
+  rawName?: string;
+  version?: string;
+  pid: number;
+}
+
+let agentIdentity: AgentIdentity = {
+  id: "generic",
+  name: "MCP Agent",
+  pid: process.pid,
+};
+
+export function normalizeAgentIdentity(rawName?: string, version?: string): AgentIdentity {
+  const override = process.env.MCP_AGENT_NAME?.trim();
+  const source = override || rawName?.trim() || "";
+
+  let id = "generic";
+  let name = source || "MCP Agent";
+
+  if (/antigravity[-_\s]?cli|agy/i.test(source)) {
+    id = "antigravity";
+    name = "Antigravity CLI";
+  } else if (/antigravity/i.test(source)) {
+    id = "antigravity";
+    name = "Antigravity";
+  } else if (/claude[-_\s]?code/i.test(source)) {
+    id = "claude";
+    name = "Claude Code";
+  } else if (/claude/i.test(source)) {
+    id = "claude";
+    name = "Claude Desktop";
+  } else if (/codex|openai|chatgpt/i.test(source)) {
+    id = "codex";
+    name = "Codex";
+  } else if (/cursor/i.test(source)) {
+    id = "cursor";
+    name = "Cursor";
+  } else if (/windsurf|codeium/i.test(source)) {
+    id = "windsurf";
+    name = "Windsurf";
+  } else if (/roo[-_\s]?code|roocode|roo[-_\s]?cline/i.test(source)) {
+    id = "roocode";
+    name = "Roo Code";
+  } else if (/cline/i.test(source)) {
+    id = "cline";
+    name = "Cline";
+  } else if (/copilot|visual studio code|vscode/i.test(source)) {
+    id = "copilot";
+    name = "GitHub Copilot";
+  } else if (/deepseek/i.test(source)) {
+    id = "deepseek";
+    name = "DeepSeek";
+  } else if (/grok|xai/i.test(source)) {
+    id = "grok";
+    name = "Grok";
+  } else if (/gemini[-_\s]?cli/i.test(source)) {
+    id = "gemini";
+    name = "Gemini CLI";
+  } else if (/gemini/i.test(source)) {
+    id = "gemini";
+    name = "Gemini";
+  } else if (/zed/i.test(source)) {
+    id = "zed";
+    name = "Zed";
+  } else if (/perplexity/i.test(source)) {
+    id = "perplexity";
+    name = "Perplexity";
+  } else if (/raycast/i.test(source)) {
+    id = "raycast";
+    name = "Raycast";
+  } else if (/jetbrains|intellij|webstorm|pycharm|junie/i.test(source)) {
+    id = "jetbrains";
+    name = "JetBrains";
+  } else if (/ollama/i.test(source)) {
+    id = "ollama";
+    name = "Ollama";
+  } else if (/lm[-_\s]?studio/i.test(source)) {
+    id = "lmstudio";
+    name = "LM Studio";
+  } else if (/warp/i.test(source)) {
+    id = "warp";
+    name = "Warp";
+  } else if (/trae/i.test(source)) {
+    id = "trae";
+    name = "TRAE";
+  } else if (/opencode/i.test(source)) {
+    id = "opencode";
+    name = "OpenCode";
+  } else if (/kiro/i.test(source)) {
+    id = "kiro";
+    name = "Kiro";
+  } else if (/goose/i.test(source)) {
+    id = "goose";
+    name = "Goose";
+  } else if (/qwen/i.test(source)) {
+    id = "qwen";
+    name = "Qwen";
+  } else if (/mistral|le[-_\s]?chat/i.test(source)) {
+    id = "mistral";
+    name = "Mistral";
+  }
+
+  return {
+    id,
+    name: override || name,
+    ...(rawName ? { rawName } : {}),
+    ...(version ? { version } : {}),
+    pid: process.pid,
+  };
+}
+
+export function setAgentIdentity(rawName?: string, version?: string): void {
+  agentIdentity = normalizeAgentIdentity(rawName, version);
+  if (ws && ws.readyState === WebSocket.OPEN && currentChannel) {
+    try {
+      ws.send(JSON.stringify({
+        type: "identify",
+        channel: currentChannel,
+        sessionId: SESSION_ID,
+        role: "agent",
+        agent: agentIdentity,
+      }));
+    } catch (err) {
+      logger.warn(`Failed to send identify update: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
 
 // Map of pending requests for promise tracking
 const pendingRequests = new Map<string, PendingRequest>();
@@ -56,8 +187,26 @@ export function connectToFigma(port: number = defaultPort) {
     ws.on('open', () => {
       clearTimeout(connectionTimeout);
       logger.info('Connected to Figma socket server');
-      // Reset channel on new connection
-      currentChannel = null;
+      if (lastJoinedChannel && ws && ws.readyState === WebSocket.OPEN) {
+        const rejoinChannel = lastJoinedChannel;
+        logger.info(`Auto-rejoining previous channel: ${rejoinChannel}`);
+        try {
+          ws.send(JSON.stringify({
+            id: uuidv4(),
+            type: "join",
+            channel: rejoinChannel,
+            sessionId: SESSION_ID,
+            role: "agent",
+            agent: agentIdentity,
+          }));
+          currentChannel = rejoinChannel;
+        } catch (err) {
+          logger.error(`Failed to auto-rejoin channel ${rejoinChannel}:`, err);
+          currentChannel = null;
+        }
+      } else {
+        currentChannel = null;
+      }
     });
 
     ws.on("message", (data: any) => {
@@ -202,6 +351,7 @@ export async function joinChannel(channelName: string): Promise<void> {
   try {
     await sendCommandToFigma("join", { channel: channelName });
     currentChannel = channelName;
+    lastJoinedChannel = channelName;
 
     try {
       await sendCommandToFigma("ping", {}, 12000);
@@ -260,7 +410,7 @@ export function sendCommandToFigma(
       id,
       type: command === "join" ? "join" : "message",
       ...(command === "join"
-        ? { channel: (params as any).channel, sessionId: SESSION_ID }
+        ? { channel: (params as any).channel, sessionId: SESSION_ID, role: "agent", agent: agentIdentity }
         : { channel: currentChannel }),
       message: {
         id,

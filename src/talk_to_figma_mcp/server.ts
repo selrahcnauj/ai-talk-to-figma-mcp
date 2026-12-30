@@ -14,7 +14,7 @@ import { SERVER_CONFIG } from "./config/config";
 
 // Import utilities
 import { logger } from "./utils/logger";
-import { connectToFigma } from "./utils/websocket";
+import { connectToFigma, setAgentIdentity } from "./utils/websocket";
 
 // Import tools registration function from tools/index.ts
 import { registerTools } from "./tools";
@@ -43,6 +43,13 @@ async function main() {
       logger.warn(`Could not connect to Figma initially: ${error instanceof Error ? error.message : String(error)}`);
       logger.warn('Will try to connect when the first command is sent');
     }
+
+    // Capture MCP client identity (e.g., Antigravity CLI, Claude Code, Cursor) from handshake
+    server.server.oninitialized = () => {
+      const clientInfo = server.server.getClientVersion();
+      setAgentIdentity(clientInfo?.name, clientInfo?.version);
+      logger.info(`MCP client initialized: ${clientInfo?.name || "unknown"} ${clientInfo?.version || ""}`);
+    };
 
     // Start the MCP server with stdio transport
     const transport = new StdioServerTransport();

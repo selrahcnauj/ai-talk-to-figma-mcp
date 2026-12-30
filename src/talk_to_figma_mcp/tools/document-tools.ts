@@ -1,8 +1,38 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { sendCommandToFigma, joinChannel } from "../utils/websocket.js";
-import { filterFigmaNode } from "../utils/figma-helpers.js";
-import { coerceJson } from "../utils/schema-helpers";
+import { sendCommandToFigma, joinChannel } from "../utils/websocket";
+import { filterFigmaNode } from "../utils/figma-helpers";
+import { coerceJson, coerceBoolean } from "../utils/schema-helpers";
+
+function filterComponentCatalog(
+  result: any,
+  opts: { search?: string; limit?: number; compact?: boolean },
+  compactMapper: (item: any) => Record<string, any>
+) {
+  const { search, limit, compact = true } = opts;
+  const rawList: any[] = Array.isArray(result)
+    ? result
+    : Array.isArray(result?.components)
+    ? result.components
+    : [];
+  const q = search ? search.toLowerCase() : null;
+  let filtered = q
+    ? rawList.filter(
+        (c) =>
+          String(c?.name || "").toLowerCase().includes(q) ||
+          String(c?.description || "").toLowerCase().includes(q) ||
+          String(c?.libraryName || "").toLowerCase().includes(q)
+      )
+    : rawList;
+  const totalMatched = filtered.length;
+  if (limit !== undefined) {
+    filtered = filtered.slice(0, limit);
+  }
+  const components = compact ? filtered.map(compactMapper) : filtered;
+  return Array.isArray(result)
+    ? components
+    : { count: totalMatched, returned: components.length, components };
+}
 
 /**
  * Register document-related tools to the MCP server
@@ -12,18 +42,28 @@ export function registerDocumentTools(server: McpServer): void {
   // Document Info Tool
   server.tool(
     "get_document_info",
-    "Get detailed information about the current Figma document",
-    {},
-    async () => {
+    "Get current page info and top-level children in Figma",
+    {
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max top-level children to return"),
+    },
+    async ({ limit }) => {
       try {
-        const result = await sendCommandToFigma("get_document_info");
+        const result = await sendCommandToFigma(
+          "get_document_info",
+          limit !== undefined ? { limit } : undefined
+        );
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result)
-            }
-          ]
+              text: JSON.stringify(result),
+            },
+          ],
         };
       } catch (error) {
         return {
@@ -33,6 +73,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error getting document info: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -62,6 +103,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error getting selection: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -70,26 +112,26 @@ export function registerDocumentTools(server: McpServer): void {
   // Node Info Tool
   server.tool(
     "get_node_info",
-    "Get detailed information about a specific node in Figma",
+    "Get node details (absoluteBoundingBox = global canvas coords; localPosition = parent-relative coords for move_node).",
     {
-      nodeId: z.string().describe("The ID of the node to get information about"),
-      depth: z.number().int().min(0).optional().describe("How many child levels to include in full detail. Deeper levels return only id/name/type stubs."),
+      nodeId: z.string().describe("Node ID"),
+      depth: z.number().int().min(0).optional().describe("Child detail depth (default: 1; deeper children return id/name/type stubs)"),
+      fields: coerceJson(z.array(z.string())).optional().describe("Property allowlist (e.g. ['id','name','type','absoluteBoundingBox','characters'])"),
     },
-    async ({ nodeId, depth }) => {
+    async ({ nodeId, depth, fields }) => {
       try {
-        const result = await sendCommandToFigma("get_node_info", { nodeId });
+        const result = await sendCommandToFigma("get_node_info", {
+          nodeId,
+          depth: depth ?? 1,
+          ...(fields ? { fields } : {}),
+        });
         const filtered = filterFigmaNode(result, depth ?? 1);
-        const coordinateNote = filtered.absoluteBoundingBox && filtered.localPosition
-          ? "absoluteBoundingBox contains global coordinates (relative to canvas). localPosition contains local coordinates (relative to parent, use these for move_node)."
-          : undefined;
-
-        const payload = coordinateNote ? { ...filtered, _note: coordinateNote } : filtered;
 
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(payload)
+              text: JSON.stringify(filtered)
             }
           ]
         };
@@ -101,6 +143,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error getting node info: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -112,11 +155,16 @@ export function registerDocumentTools(server: McpServer): void {
     "Get detailed information about multiple nodes in Figma",
     {
       nodeIds: coerceJson(z.array(z.string())).describe("Array of node IDs to get information about"),
-      depth: z.number().int().min(0).optional().describe("How many child levels to include in full detail. Deeper levels return only id/name/type stubs.")
+      depth: z.number().int().min(0).optional().describe("How many child levels to include in full detail. Deeper levels return only id/name/type stubs."),
+      fields: coerceJson(z.array(z.string())).optional().describe("Optional allowlist of properties to return per node (e.g. ['id','name','type','absoluteBoundingBox','characters']) for ultra-fast lightweight reads"),
     },
-    async ({ nodeIds, depth }) => {
+    async ({ nodeIds, depth, fields }) => {
       try {
-        const results = await sendCommandToFigma('get_nodes_info', { nodeIds }) as any[];
+        const results = await sendCommandToFigma('get_nodes_info', {
+          nodeIds,
+          depth: depth ?? 1,
+          ...(fields ? { fields } : {}),
+        }) as any[];
         return {
           content: [
             {
@@ -132,7 +180,8 @@ export function registerDocumentTools(server: McpServer): void {
               type: "text",
               text: `Error getting nodes info: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -141,18 +190,63 @@ export function registerDocumentTools(server: McpServer): void {
   // Get Styles Tool
   server.tool(
     "get_styles",
-    "Get all styles from the current Figma document",
-    {},
-    async () => {
+    "Get styles from the current Figma document with optional type, search, limit, and compact filtering",
+    {
+      type: z
+        .enum(["ALL", "COLOR", "TEXT", "EFFECT", "GRID"])
+        .optional()
+        .default("ALL")
+        .describe("Style category filter (default: 'ALL')"),
+      search: z
+        .string()
+        .optional()
+        .describe("Case-insensitive substring filter on style name"),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max items to return per category"),
+      compact: coerceBoolean
+        .optional()
+        .default(true)
+        .describe("Strip verbose key/variationSettings metadata (default: true)"),
+    },
+    async ({ type = "ALL", search, limit, compact = true }) => {
       try {
-        const result = await sendCommandToFigma("get_styles");
+        const result = (await sendCommandToFigma("get_styles")) as Record<string, any[]>;
+        const q = search ? search.toLowerCase() : null;
+        const filterList = (items: any[] | undefined, isText = false) => {
+          let list = Array.isArray(items) ? items : [];
+          if (q) {
+            list = list.filter((s) => String(s?.name || "").toLowerCase().includes(q));
+          }
+          if (limit !== undefined) {
+            list = list.slice(0, limit);
+          }
+          if (compact) {
+            return list.map((s) =>
+              isText
+                ? { id: s.id, name: s.name, ...(s.fontSize !== undefined ? { fontSize: s.fontSize } : {}) }
+                : { id: s.id, name: s.name }
+            );
+          }
+          return list;
+        };
+
+        const filtered: Record<string, any[]> = {};
+        if (type === "ALL" || type === "COLOR") filtered.colors = filterList(result?.colors);
+        if (type === "ALL" || type === "TEXT") filtered.texts = filterList(result?.texts, true);
+        if (type === "ALL" || type === "EFFECT") filtered.effects = filterList(result?.effects);
+        if (type === "ALL" || type === "GRID") filtered.grids = filterList(result?.grids);
+
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result)
-            }
-          ]
+              text: JSON.stringify(filtered),
+            },
+          ],
         };
       } catch (error) {
         return {
@@ -162,6 +256,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error getting styles: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -170,18 +265,44 @@ export function registerDocumentTools(server: McpServer): void {
   // Get Local Components Tool
   server.tool(
     "get_local_components",
-    "Get all local components from the Figma document",
-    {},
-    async () => {
+    "Get local components from the Figma document with optional search, limit, and compact filtering",
+    {
+      search: z
+        .string()
+        .optional()
+        .describe("Case-insensitive substring filter on component name or description"),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max components to return"),
+      compact: coerceBoolean
+        .optional()
+        .default(true)
+        .describe("Keep only { id, key, name, description? } per component (default: true)"),
+    },
+    async ({ search, limit, compact = true }) => {
       try {
-        const result = await sendCommandToFigma("get_local_components");
+        const result = (await sendCommandToFigma("get_local_components")) as any;
+        const payload = filterComponentCatalog(
+          result,
+          { search, limit, compact },
+          (c) => ({
+            id: c.id,
+            key: c.key,
+            name: c.name,
+            ...(c.description ? { description: c.description } : {}),
+          })
+        );
+
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result)
-            }
-          ]
+              text: JSON.stringify(payload),
+            },
+          ],
         };
       } catch (error) {
         return {
@@ -191,6 +312,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error getting local components: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -199,16 +321,40 @@ export function registerDocumentTools(server: McpServer): void {
   // Get Remote Components Tool
   server.tool(
     "get_remote_components",
-    "Get available components from team libraries in Figma",
-    {},
-    async () => {
+    "Get team library components in Figma with optional search, limit, and compact filtering",
+    {
+      search: z
+        .string()
+        .optional()
+        .describe("Case-insensitive filter on name, libraryName, or description"),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max components to return"),
+      compact: coerceBoolean
+        .optional()
+        .default(true)
+        .describe("Keep only { key, name, libraryName? } per component (default: true)"),
+    },
+    async ({ search, limit, compact = true }) => {
       try {
         const result = await sendCommandToFigma("get_remote_components");
+        const payload = filterComponentCatalog(
+          result,
+          { search, limit, compact },
+          (c) => ({
+            key: c.key,
+            name: c.name,
+            ...(c.libraryName ? { libraryName: c.libraryName } : {}),
+          })
+        );
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify(result, null, 2)
+              text: JSON.stringify(payload)
             }
           ]
         };
@@ -219,7 +365,8 @@ export function registerDocumentTools(server: McpServer): void {
               type: "text",
               text: `Error getting remote components: ${error instanceof Error ? error.message : String(error)}`
             }
-          ]
+          ],
+          isError: true,
         };
       }
     }
@@ -228,63 +375,58 @@ export function registerDocumentTools(server: McpServer): void {
   // Text Node Scanning Tool
   server.tool(
     "scan_text_nodes",
-    "Scan all text nodes in the selected Figma node",
+    "Scan text nodes inside a Figma node with optional search and limit filtering",
     {
-      nodeId: z.string().describe("ID of the node to scan"),
+      nodeId: z.string().describe("Node ID to scan"),
+      search: z
+        .string()
+        .optional()
+        .describe("Case-insensitive filter on text characters or layer name"),
+      limit: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Max text nodes to return"),
     },
-    async ({ nodeId }) => {
+    async ({ nodeId, search, limit }) => {
       try {
-        // Initial response to indicate we're starting the process
-        const initialStatus = {
-          type: "text" as const,
-          text: "Starting text node scanning. This may take a moment for large designs...",
-        };
-
-        // Use the plugin's scan_text_nodes function with chunking flag
-        const result = await sendCommandToFigma("scan_text_nodes", {
+        const result = (await sendCommandToFigma("scan_text_nodes", {
           nodeId,
-          useChunking: true,  // Enable chunking on the plugin side
-          chunkSize: 10       // Process 10 nodes at a time
-        });
+          useChunking: true,
+          chunkSize: 10,
+        })) as any;
 
-        // If the result indicates chunking was used, format the response accordingly
-        if (result && typeof result === 'object' && 'chunks' in result) {
-          const typedResult = result as {
-            success: boolean,
-            totalNodes: number,
-            processedNodes: number,
-            chunks: number,
-            textNodes: Array<any>
+        let output = result;
+        if (search || limit !== undefined) {
+          const q = search ? search.toLowerCase() : null;
+          const filterNodes = (list: any[]) => {
+            let items = q
+              ? list.filter(
+                  (t) =>
+                    String(t?.characters || "").toLowerCase().includes(q) ||
+                    String(t?.name || "").toLowerCase().includes(q)
+                )
+              : list;
+            const matched = items.length;
+            if (limit !== undefined) items = items.slice(0, limit);
+            return { items, matched };
           };
 
-          const summaryText = `
-          Scan completed:
-          - Found ${typedResult.totalNodes} text nodes
-          - Processed in ${typedResult.chunks} chunks
-          `;
-
-          return {
-            content: [
-              initialStatus,
-              {
-                type: "text" as const,
-                text: summaryText
-              },
-              {
-                type: "text" as const,
-                text: JSON.stringify(typedResult.textNodes, null, 2)
-              }
-            ],
-          };
+          if (Array.isArray(result)) {
+            const { items } = filterNodes(result);
+            output = items;
+          } else if (result && typeof result === "object" && Array.isArray(result.textNodes)) {
+            const { items, matched } = filterNodes(result.textNodes);
+            output = { ...result, matchedNodes: matched, textNodes: items };
+          }
         }
 
-        // If chunking wasn't used or wasn't reported in the result format, return the result as is
         return {
           content: [
-            initialStatus,
             {
               type: "text",
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify(output),
             },
           ],
         };
@@ -296,6 +438,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error scanning text nodes: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -345,6 +488,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error joining channel: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -388,6 +532,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error exporting node as image: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -420,6 +565,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error creating page: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -452,6 +598,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error deleting page: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -485,6 +632,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error renaming page: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }
@@ -514,38 +662,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error getting pages: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
-        };
-      }
-    }
-  );
-
-  // Set Current Page Tool
-  server.tool(
-    "set_current_page",
-    "DEPRECATED — this stateful command is blocked by the relay server. Instead, pass the target page's node ID as parentId on creation commands (e.g., create_rectangle, create_frame). Use get_pages to discover page IDs.",
-    {
-      pageId: z.string().describe("ID of the page to switch to"),
-    },
-    async ({ pageId }) => {
-      try {
-        const result = await sendCommandToFigma("set_current_page", { pageId });
-        const typedResult = result as { id: string; name: string };
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Switched to page "${typedResult.name}"`,
-            },
-          ],
-        };
-      } catch (error) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Error switching page: ${error instanceof Error ? error.message : String(error)}`,
-            },
-          ],
+          isError: true,
         };
       }
     }
@@ -579,6 +696,7 @@ export function registerDocumentTools(server: McpServer): void {
               text: `Error duplicating page: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
+          isError: true,
         };
       }
     }

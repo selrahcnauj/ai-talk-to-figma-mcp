@@ -45,6 +45,68 @@ const requestToClient = new Map<string, { ws: ServerWebSocket<any>; timestamp: n
 const pluginClients = new Set<ServerWebSocket<any>>();
 const agentClients = new Set<ServerWebSocket<any>>();
 
+interface AgentMeta {
+  id: string;
+  name: string;
+  rawName?: string;
+  version?: string;
+  pid?: number;
+  sessionId: string;
+  connectedAt: number;
+  lastCommand?: string;
+  lastActiveAt?: number;
+}
+
+function getChannelAgents(channelName: string): AgentMeta[] {
+  const clients = channels.get(channelName);
+  if (!clients) return [];
+  const agents: AgentMeta[] = [];
+  for (const client of clients) {
+    if (!agentClients.has(client)) continue;
+    const meta: AgentMeta = client.data?.agent || {
+      id: "generic",
+      name: "MCP Agent",
+      sessionId: client.data?.sessionId || client.data?.clientId || "unknown",
+      connectedAt: client.data?.connectedAt || Date.now(),
+    };
+    agents.push(meta);
+  }
+  return agents;
+}
+
+function getChannelPluginCount(channelName: string): number {
+  const clients = channels.get(channelName);
+  if (!clients) return 0;
+  let count = 0;
+  for (const client of clients) {
+    if (pluginClients.has(client)) count++;
+  }
+  return count;
+}
+
+function broadcastChannelPresence(channelName: string): void {
+  const clients = channels.get(channelName);
+  if (!clients) return;
+  const agents = getChannelAgents(channelName);
+  const payload = JSON.stringify({
+    type: "channel_presence",
+    channel: channelName,
+    agentCount: agents.length,
+    agents,
+  });
+  for (const client of clients) {
+    if (pluginClients.has(client) && client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(payload);
+        stats.messagesSent++;
+      } catch (error) {
+        logger.error(`Failed to send channel_presence to plugin:`, error);
+        stats.errors++;
+      }
+    }
+  }
+}
+
 // Session deduplication: MCP agents send a stable sessionId in join messages.
 // When the same session reconnects (e.g., after context compaction), the old
 // connection is closed to prevent stale connections polluting routing.
@@ -56,6 +118,8 @@ const CREATION_COMMANDS = new Set([
   "create_polygon", "create_star", "create_vector", "create_line",
   "create_component_instance", "create_component_set", "set_svg",
   "clone_node", "create_component_from_node",
+  // Batch creation commands
+  "batch_create_tree", "batch_clone_and_place",
   // FigJam creation commands
   "create_section", "create_sticky", "create_shape_with_text", "create_connector",
 ]);
@@ -114,10 +178,29 @@ function validateCommand(data: any, channelName: string): string | null {
       `Call get_pages to discover available page IDs.`;
   }
 
+  if (command === "batch_execute" && Array.isArray(params?.steps)) {
+    for (let i = 0; i < params.steps.length; i++) {
+      const step = params.steps[i];
+      const stepCmd = step?.command;
+      if (!stepCmd || typeof stepCmd !== "string") {
+        return `batch_execute step ${i} is missing a valid command string.`;
+      }
+      if (BLOCKED_COMMANDS.has(stepCmd)) {
+        return `batch_execute step ${i} uses blocked stateful command "${stepCmd}". Use parentId targeting instead.`;
+      }
+      if (stepCmd === "batch_execute") {
+        return `batch_execute step ${i} cannot invoke nested "batch_execute". Flatten steps into the outer batch.`;
+      }
+      if (CREATION_COMMANDS.has(stepCmd) && !step?.params?.parentId) {
+        return `batch_execute step ${i} ("${stepCmd}") requires a parentId parameter (or a "$ref:<step>.id" reference to a node created earlier in the batch).`;
+      }
+    }
+  }
+
   return null; // Valid
 }
 
-function classifyClient(ws: ServerWebSocket<any>, data: any): void {
+function classifyClient(ws: ServerWebSocket<any>, data: any, channelName?: string): void {
   // Already classified
   if (pluginClients.has(ws) || agentClients.has(ws)) return;
 
@@ -125,13 +208,23 @@ function classifyClient(ws: ServerWebSocket<any>, data: any): void {
   if (data.message?.result !== undefined || data.message?.error !== undefined) {
     pluginClients.add(ws);
     logger.info(`Client ${ws.data?.clientId} classified as Figma plugin`);
+    if (channelName) broadcastChannelPresence(channelName);
     return;
   }
 
   // Agent sends commands (command field in message)
   if (data.message?.command) {
     agentClients.add(ws);
+    if (!ws.data.agent) {
+      ws.data.agent = {
+        id: "generic",
+        name: "MCP Agent",
+        sessionId: ws.data?.sessionId || ws.data?.clientId || "unknown",
+        connectedAt: ws.data?.connectedAt || Date.now(),
+      } satisfies AgentMeta;
+    }
     logger.info(`Client ${ws.data?.clientId} classified as MCP agent`);
+    if (channelName) broadcastChannelPresence(channelName);
     return;
   }
 }
@@ -173,6 +266,11 @@ function enqueueCommand(data: any, ws: ServerWebSocket<any>, channelName: string
   // Track sender for unicast response routing
   requestToClient.set(requestId, { ws, timestamp: Date.now() });
 
+  if (ws.data?.agent) {
+    ws.data.agent.lastCommand = data.message?.command;
+    ws.data.agent.lastActiveAt = Date.now();
+  }
+
   queueState.queue.push({
     data,
     senderWs: ws,
@@ -194,6 +292,45 @@ function enqueueCommand(data: any, ws: ServerWebSocket<any>, channelName: string
   processQueue(channelName);
 }
 
+function startCommandTimeout(
+  channelName: string,
+  queueState: ChannelQueueState,
+  requestId: string
+): void {
+  if (queueState.currentCommandTimeout) {
+    clearTimeout(queueState.currentCommandTimeout);
+  }
+  queueState.currentCommandTimeout = setTimeout(() => {
+    // Guard: verify this timeout is still for the current in-flight command.
+    // If handleResponseFromPlugin already processed this request, currentRequestId
+    // will have been cleared — skip to avoid double-dequeue.
+    if (queueState.currentRequestId !== requestId) return;
+
+    logger.warn(`Command ${requestId} timed out after ${COMMAND_TIMEOUT_MS}ms in channel ${channelName}`);
+    // Send timeout error to the requesting agent
+    const entry = requestToClient.get(requestId);
+    if (entry && entry.ws.readyState === WebSocket.OPEN) {
+      try {
+        entry.ws.send(JSON.stringify({
+          type: "broadcast",
+          message: { id: requestId, error: "Command timed out waiting for Figma plugin response" },
+          sender: "User",
+          channel: channelName,
+        }));
+        stats.messagesSent++;
+      } catch (e) {
+        logger.error(`Failed to send timeout error:`, e);
+      }
+    }
+    requestToClient.delete(requestId);
+    // Unblock queue
+    queueState.isProcessing = false;
+    queueState.currentCommandTimeout = undefined;
+    queueState.currentRequestId = undefined;
+    processQueue(channelName);
+  }, COMMAND_TIMEOUT_MS);
+}
+
 function processQueue(channelName: string): void {
   const queueState = channelQueues.get(channelName);
   if (!queueState || queueState.isProcessing || queueState.queue.length === 0) return;
@@ -207,11 +344,21 @@ function processQueue(channelName: string): void {
   // classification requires seeing a response, which requires receiving a command first).
   // Non-plugin clients (e.g., MCP) will simply ignore the message (no matching pending request).
   const pluginClient = getPluginClient(channelName);
+  const senderAgent = item.senderWs.data?.agent;
   const payload = JSON.stringify({
     type: "broadcast",
     message: item.data.message,
     sender: "User",
     channel: channelName,
+    ...(senderAgent
+      ? {
+          agent: {
+            id: senderAgent.id,
+            name: senderAgent.name,
+            sessionId: senderAgent.sessionId,
+          },
+        }
+      : {}),
   });
 
   let forwarded = false;
@@ -266,35 +413,7 @@ function processQueue(channelName: string): void {
   queueState.currentRequestId = item.requestId;
 
   // Start per-command timeout (safety net if plugin hangs)
-  queueState.currentCommandTimeout = setTimeout(() => {
-    // Guard: verify this timeout is still for the current in-flight command.
-    // If handleResponseFromPlugin already processed this request, currentRequestId
-    // will have been cleared — skip to avoid double-dequeue.
-    if (queueState.currentRequestId !== item.requestId) return;
-
-    logger.warn(`Command ${item.requestId} timed out after ${COMMAND_TIMEOUT_MS}ms in channel ${channelName}`);
-    // Send timeout error to the requesting agent
-    const entry = requestToClient.get(item.requestId);
-    if (entry && entry.ws.readyState === WebSocket.OPEN) {
-      try {
-        entry.ws.send(JSON.stringify({
-          type: "broadcast",
-          message: { id: item.requestId, error: "Command timed out waiting for Figma plugin response" },
-          sender: "User",
-          channel: channelName,
-        }));
-        stats.messagesSent++;
-      } catch (e) {
-        logger.error(`Failed to send timeout error:`, e);
-      }
-    }
-    requestToClient.delete(item.requestId);
-    // Unblock queue
-    queueState.isProcessing = false;
-    queueState.currentCommandTimeout = undefined;
-    queueState.currentRequestId = undefined;
-    processQueue(channelName);
-  }, COMMAND_TIMEOUT_MS);
+  startCommandTimeout(channelName, queueState, item.requestId);
 
   // Echo back to sender (for command echo filtering in websocket.ts)
   if (item.senderWs.readyState === WebSocket.OPEN) {
@@ -489,7 +608,7 @@ function handleConnection(ws: ServerWebSocket<any>) {
   stats.activeConnections++;
 
   const clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-  ws.data = { clientId };
+  ws.data = { clientId, connectedAt: Date.now() };
 
   logger.info(`New client connected: ${clientId}`);
 
@@ -528,16 +647,27 @@ const server = Bun.serve({
 
     // Handle status endpoint
     if (url.pathname === "/status") {
+      const allChannelNames = new Set<string>([
+        ...channels.keys(),
+        ...channelQueues.keys(),
+      ]);
       return new Response(JSON.stringify({
         status: "running",
         uptime: process.uptime(),
         stats,
         queue: {
-          channels: Array.from(channelQueues.entries()).map(([name, state]) => ({
-            channel: name,
-            queueDepth: state.queue.length,
-            isProcessing: state.isProcessing,
-          })),
+          channels: Array.from(allChannelNames).map((name) => {
+            const state = channelQueues.get(name);
+            const agents = getChannelAgents(name);
+            return {
+              channel: name,
+              queueDepth: state ? state.queue.length : 0,
+              isProcessing: state ? state.isProcessing : false,
+              pluginCount: getChannelPluginCount(name),
+              agentCount: agents.length,
+              agents,
+            };
+          }),
           pendingRequests: requestToClient.size,
           agentCount: agentClients.size,
           pluginCount: pluginClients.size,
@@ -628,6 +758,23 @@ const server = Bun.serve({
           // Add client to channel
           const channelClients = channels.get(channelName)!;
           channelClients.add(ws);
+          ws.data.connectedAt = ws.data.connectedAt || Date.now();
+          if (data.role === "plugin") {
+            pluginClients.add(ws);
+            logger.info(`Client ${clientId} classified as Figma plugin on join`);
+          } else if (data.role === "agent" || data.agent) {
+            agentClients.add(ws);
+            ws.data.agent = {
+              id: data.agent?.id || "generic",
+              name: data.agent?.name || "MCP Agent",
+              rawName: data.agent?.rawName,
+              version: data.agent?.version,
+              pid: data.agent?.pid,
+              sessionId: ws.data.sessionId || clientId,
+              connectedAt: ws.data.connectedAt,
+            } satisfies AgentMeta;
+            logger.info(`Client ${clientId} classified as MCP agent (${ws.data.agent.name}) on join`);
+          }
           logger.info(`Client ${clientId} joined channel: ${channelName}`);
 
           // Notify client they joined successfully
@@ -655,6 +802,9 @@ const server = Bun.serve({
             stats.errors++;
           }
 
+          // Push updated agent roster to any connected plugins in this channel
+          broadcastChannelPresence(channelName);
+
           // Notify other clients in channel
           try {
             let notificationCount = 0;
@@ -677,6 +827,32 @@ const server = Bun.serve({
             stats.errors++;
           }
 
+          return;
+        }
+
+        // ─── Identify (late MCP handshake update) ──────────────────────
+        if (data.type === "identify") {
+          agentClients.add(ws);
+          ws.data.connectedAt = ws.data.connectedAt || Date.now();
+          ws.data.agent = {
+            id: data.agent?.id || "generic",
+            name: data.agent?.name || "MCP Agent",
+            rawName: data.agent?.rawName,
+            version: data.agent?.version,
+            pid: data.agent?.pid,
+            sessionId: ws.data.sessionId || data.sessionId || clientId,
+            connectedAt: ws.data.connectedAt,
+            lastCommand: ws.data.agent?.lastCommand,
+            lastActiveAt: ws.data.agent?.lastActiveAt,
+          } satisfies AgentMeta;
+          logger.info(`Client ${clientId} identified as ${ws.data.agent.name}`);
+          if (data.channel && typeof data.channel === "string") {
+            broadcastChannelPresence(data.channel);
+          } else {
+            channels.forEach((clients, ch) => {
+              if (clients.has(ws)) broadcastChannelPresence(ch);
+            });
+          }
           return;
         }
 
@@ -705,7 +881,7 @@ const server = Bun.serve({
           }
 
           // Classify client on first message
-          classifyClient(ws, data);
+          classifyClient(ws, data, channelName);
 
           // Check if this is a command from an agent (has command field)
           const isCommand = !!data.message?.command;
@@ -781,6 +957,18 @@ const server = Bun.serve({
 
           // Route progress update to the requesting agent (unicast) if tracked
           const requestId = data.id;
+
+          // Reset relay-side command timeout while plugin reports active progress
+          const queueState = channelQueues.get(channelName);
+          if (
+            queueState &&
+            queueState.isProcessing &&
+            queueState.currentRequestId &&
+            (!requestId || requestId === queueState.currentRequestId)
+          ) {
+            startCommandTimeout(channelName, queueState, queueState.currentRequestId);
+          }
+
           const entry = requestId ? requestToClient.get(requestId) : null;
 
           if (entry && entry.ws.readyState === WebSocket.OPEN) {
@@ -864,6 +1052,13 @@ const server = Bun.serve({
 
       // Clean up queue & routing state for this client
       cleanupClient(ws, clientChannels);
+
+      // Push updated presence to remaining plugins in affected channels
+      for (const ch of clientChannels) {
+        if (channels.has(ch)) {
+          broadcastChannelPresence(ch);
+        }
+      }
 
       // Clean up session deduplication entry (only if this ws is the current holder)
       if (ws.data?.sessionId) {
