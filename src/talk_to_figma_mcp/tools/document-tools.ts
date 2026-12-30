@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { sendCommandToFigma, joinChannel } from "../utils/websocket";
+import { sendCommandToFigma, joinChannel, listConnectedChannels } from "../utils/websocket";
 import { filterFigmaNode } from "../utils/figma-helpers";
 import { coerceJson, coerceBoolean } from "../utils/schema-helpers";
 
@@ -660,6 +660,36 @@ export function registerDocumentTools(server: McpServer): void {
             {
               type: "text",
               text: `Error getting pages: ${error instanceof Error ? error.message : String(error)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // List Connected Figma Channels / Files Tool
+  server.tool(
+    "list_channels",
+    "List all currently connected Figma plugin channels with their document names and active channel selection",
+    {},
+    async () => {
+      try {
+        const result = await listConnectedChannels();
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(result),
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Error listing channels: ${error instanceof Error ? error.message : String(error)}`,
             },
           ],
           isError: true,

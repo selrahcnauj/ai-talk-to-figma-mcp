@@ -1,9 +1,14 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Compact Windows System Tray controller for Claude Talk to Figma Relay (:3055).
   Starts the relay hidden on launch and stops it completely on Quit.
 #>
+
+param(
+    [int]$Port = 3055,
+    [int]$IdleTimeoutMs = 0
+)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -33,7 +38,6 @@ $LauncherDir = $PSScriptRoot
 $RepoDir = Split-Path -Parent $LauncherDir
 $LogFile = Join-Path $LauncherDir "talk-to-figma-relay.log"
 $ErrFile = Join-Path $LauncherDir "talk-to-figma-relay.err.log"
-$Port = 3055
 $StatusUrl = "http://localhost:$Port/status"
 
 $script:RelayProcess = $null
@@ -117,9 +121,14 @@ function Start-Relay {
     "" | Out-File -FilePath $LogFile -Encoding utf8
     "" | Out-File -FilePath $ErrFile -Encoding utf8
 
+    $bunArgs = "run dist/socket.js --port=$Port"
+    if ($IdleTimeoutMs -gt 0) {
+        $bunArgs += " --idle-timeout=$IdleTimeoutMs"
+    }
+
     $script:RelayProcess = Start-Process `
         -FilePath $bunPath `
-        -ArgumentList "run dist/socket.js" `
+        -ArgumentList $bunArgs `
         -WorkingDirectory $RepoDir `
         -WindowStyle Hidden `
         -RedirectStandardOutput $LogFile `
@@ -135,6 +144,16 @@ function Stop-Relay {
         } catch {}
     }
     $script:RelayProcess = $null
+
+    # Also stop an externally started / auto-spawned relay if still listening on :$Port
+    $remaining = Get-RelayStatus
+    if ($remaining) {
+        try {
+            Invoke-RestMethod -Method Post -Uri "http://localhost:$Port/shutdown" -TimeoutSec 2 -ErrorAction Stop | Out-Null
+            Start-Sleep -Milliseconds 250
+        } catch {}
+    }
+    $script:ExternalRelayDetected = $false
 }
 
 function Refresh-TrayState {

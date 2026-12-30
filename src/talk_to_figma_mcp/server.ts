@@ -14,7 +14,7 @@ import { SERVER_CONFIG } from "./config/config";
 
 // Import utilities
 import { logger } from "./utils/logger";
-import { connectToFigma, setAgentIdentity } from "./utils/websocket";
+import { ensureConnected, setAgentIdentity } from "./utils/websocket";
 
 // Import tools registration function from tools/index.ts
 import { registerTools } from "./tools";
@@ -36,13 +36,11 @@ async function main() {
     // Register all prompts with the server
     registerPrompts(server);
     
-    // Try to connect to Figma socket server
-    try {
-      connectToFigma();
-    } catch (error) {
+    // Try to ensure relay is running and connect (non-blocking so stdio handshake starts immediately)
+    ensureConnected().catch((error) => {
       logger.warn(`Could not connect to Figma initially: ${error instanceof Error ? error.message : String(error)}`);
-      logger.warn('Will try to connect when the first command is sent');
-    }
+      logger.warn('Will automatically retry when the first command is sent');
+    });
 
     // Capture MCP client identity (e.g., Antigravity CLI, Claude Code, Cursor) from handshake
     server.server.oninitialized = () => {

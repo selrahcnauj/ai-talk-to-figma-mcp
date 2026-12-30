@@ -1,4 +1,11 @@
 import { Server, ServerWebSocket } from "bun";
+import { renderStatusPage } from "./status-page";
+
+function wantsHtml(req: Request, url: URL): boolean {
+  if (url.searchParams.get("format") === "json") return false;
+  const accept = req.headers.get("accept") || "";
+  return accept.includes("text/html");
+}
 
 // Enhanced logging system
 const logger = {
@@ -82,6 +89,31 @@ function getChannelPluginCount(channelName: string): number {
     if (pluginClients.has(client)) count++;
   }
   return count;
+}
+
+function getChannelDocumentName(channelName: string): string | undefined {
+  const clients = channels.get(channelName);
+  if (!clients) return undefined;
+  for (const client of clients) {
+    if (pluginClients.has(client) && typeof client.data?.documentName === "string" && client.data.documentName.trim()) {
+      return client.data.documentName.trim();
+    }
+  }
+  return undefined;
+}
+
+function getChannelThumbnail(channelName: string): { bytes: Uint8Array; updatedAt: number } | null {
+  const clients = channels.get(channelName);
+  if (!clients) return null;
+  for (const client of clients) {
+    if (pluginClients.has(client) && client.data?.thumbnailBytes) {
+      return {
+        bytes: client.data.thumbnailBytes as Uint8Array,
+        updatedAt: Number(client.data.thumbnailUpdatedAt) || Date.now(),
+      };
+    }
+  }
+  return null;
 }
 
 function broadcastChannelPresence(channelName: string): void {
@@ -601,9 +633,27 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
+// ─── CLI / Environment Configuration ───────────────────────────────────────
+
+const cliArgs = process.argv.slice(2);
+const portArg = cliArgs.find((arg) => arg.startsWith("--port="));
+const idleTimeoutArg = cliArgs.find((arg) => arg.startsWith("--idle-timeout="));
+const parsedPort = portArg ? parseInt(portArg.split("=")[1], 10) : parseInt(process.env.PORT || "3055", 10);
+const serverPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3055;
+const parsedIdleMs = idleTimeoutArg
+  ? parseInt(idleTimeoutArg.split("=")[1], 10)
+  : parseInt(process.env.RELAY_IDLE_TIMEOUT_MS || "0", 10);
+const idleTimeoutMs = Number.isFinite(parsedIdleMs) && parsedIdleMs > 0 ? parsedIdleMs : 0;
+
+let lastActivityAt = Date.now();
+function touchActivity() {
+  lastActivityAt = Date.now();
+}
+
 // ─── Connection Handling ───────────────────────────────────────────────────
 
 function handleConnection(ws: ServerWebSocket<any>) {
+  touchActivity();
   stats.totalConnections++;
   stats.activeConnections++;
 
@@ -626,7 +676,7 @@ function handleConnection(ws: ServerWebSocket<any>) {
 // ─── Server ────────────────────────────────────────────────────────────────
 
 const server = Bun.serve({
-  port: 3055,
+  port: serverPort,
   // uncomment this to allow connections in windows wsl
   // hostname: "0.0.0.0",
   fetch(req: Request, server: Server) {
@@ -645,27 +695,98 @@ const server = Bun.serve({
       });
     }
 
-    // Handle status endpoint
-    if (url.pathname === "/status") {
+    // Handle clean shutdown endpoint (loopback only)
+    if (url.pathname === "/shutdown" && req.method === "POST") {
+      const hostHeader = (url.hostname || "").toLowerCase();
+      const isLoopback = hostHeader === "localhost" || hostHeader === "127.0.0.1" || hostHeader === "::1" || hostHeader === "[::1]";
+      if (!isLoopback) {
+        return new Response(JSON.stringify({ error: "Shutdown endpoint is only allowed from localhost" }), {
+          status: 403,
+          headers: {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": "*",
+          },
+        });
+      }
+      logger.info("Received /shutdown request — stopping relay server cleanly");
+      setTimeout(() => {
+        server.stop(true);
+        process.exit(0);
+      }, 50);
+      return new Response(JSON.stringify({ status: "shutting_down" }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
+    // Serve cached Figma file thumbnail for the browser status dashboard
+    if (url.pathname.startsWith("/thumbnail/") && req.method === "GET") {
+      const encodedChannel = url.pathname.slice("/thumbnail/".length);
+      let channelName = "";
+      try {
+        channelName = decodeURIComponent(encodedChannel);
+      } catch {
+        return new Response("Invalid channel name", { status: 400 });
+      }
+      const thumb = channelName ? getChannelThumbnail(channelName) : null;
+      if (!thumb) {
+        return new Response("Thumbnail not found", { status: 404 });
+      }
+      return new Response(thumb.bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/png",
+          "Cache-Control": "public, max-age=60",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
+    // Handle status endpoint (HTML dashboard for browsers, minimal JSON for API/CLI callers)
+    if (url.pathname === "/status" || (url.pathname === "/" && wantsHtml(req, url))) {
+      if (wantsHtml(req, url)) {
+        return new Response(renderStatusPage(server.port ?? serverPort), {
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+        });
+      }
+      const includeUiMeta = url.searchParams.get("ui") === "1";
       const allChannelNames = new Set<string>([
         ...channels.keys(),
         ...channelQueues.keys(),
       ]);
       return new Response(JSON.stringify({
         status: "running",
+        pid: process.pid,
+        port: server.port,
+        idleTimeoutMs,
         uptime: process.uptime(),
         stats,
         queue: {
           channels: Array.from(allChannelNames).map((name) => {
             const state = channelQueues.get(name);
             const agents = getChannelAgents(name);
+            const docName = getChannelDocumentName(name);
+            const thumb = includeUiMeta ? getChannelThumbnail(name) : null;
             return {
               channel: name,
+              ...(docName ? { documentName: docName } : {}),
               queueDepth: state ? state.queue.length : 0,
               isProcessing: state ? state.isProcessing : false,
               pluginCount: getChannelPluginCount(name),
               agentCount: agents.length,
               agents,
+              ...(includeUiMeta
+                ? {
+                    hasThumbnail: Boolean(thumb),
+                    ...(thumb ? { thumbnailUpdatedAt: thumb.updatedAt } : {}),
+                  }
+                : {}),
             };
           }),
           pendingRequests: requestToClient.size,
@@ -707,12 +828,40 @@ const server = Bun.serve({
   websocket: {
     open: handleConnection,
     message(ws: ServerWebSocket<any>, message: string | Buffer) {
+      touchActivity();
       try {
         stats.messagesReceived++;
         const clientId = ws.data?.clientId || "unknown";
 
         logger.debug(`Received message from client ${clientId}:`, typeof message === 'string' ? message : '<binary>');
         const data = JSON.parse(message as string);
+
+        // ─── Plugin Metadata (thumbnail / updated document name) ─────
+        if (data.type === "plugin_meta") {
+          if (!pluginClients.has(ws)) {
+            return;
+          }
+          if (typeof data.documentName === "string" && data.documentName.trim()) {
+            ws.data.documentName = data.documentName.trim();
+          }
+          if (
+            typeof data.thumbnailBase64 === "string" &&
+            data.thumbnailBase64.length > 0 &&
+            data.thumbnailBase64.length <= 700_000
+          ) {
+            try {
+              const decoded = Buffer.from(data.thumbnailBase64, "base64");
+              if (decoded.length > 0 && decoded.length <= 524_288) {
+                ws.data.thumbnailBytes = new Uint8Array(decoded);
+                ws.data.thumbnailUpdatedAt = Date.now();
+                logger.debug(`Cached thumbnail (${decoded.length} bytes) for plugin ${clientId}`);
+              }
+            } catch (err) {
+              logger.warn(`Failed to decode thumbnail from plugin ${clientId}:`, err);
+            }
+          }
+          return;
+        }
 
         // ─── Join ──────────────────────────────────────────────────────
         if (data.type === "join") {
@@ -749,6 +898,20 @@ const server = Bun.serve({
             ws.data.sessionId = sessionId;
           }
 
+          // Remove this client from any previous channel it belonged to
+          // (prevents ghost channels when switching files or after regenerating a channel)
+          for (const [prevChannel, prevClients] of Array.from(channels.entries())) {
+            if (prevChannel === channelName || !prevClients.has(ws)) continue;
+            prevClients.delete(ws);
+            if (prevClients.size === 0) {
+              channels.delete(prevChannel);
+              channelQueues.delete(prevChannel);
+              logger.debug(`Cleaned up empty previous channel: ${prevChannel}`);
+            } else {
+              broadcastChannelPresence(prevChannel);
+            }
+          }
+
           // Create channel if it doesn't exist
           if (!channels.has(channelName)) {
             logger.info(`Creating new channel: ${channelName}`);
@@ -761,7 +924,10 @@ const server = Bun.serve({
           ws.data.connectedAt = ws.data.connectedAt || Date.now();
           if (data.role === "plugin") {
             pluginClients.add(ws);
-            logger.info(`Client ${clientId} classified as Figma plugin on join`);
+            if (typeof data.documentName === "string" && data.documentName.trim()) {
+              ws.data.documentName = data.documentName.trim();
+            }
+            logger.info(`Client ${clientId} classified as Figma plugin${ws.data.documentName ? ` (${ws.data.documentName})` : ""} on join`);
           } else if (data.role === "agent" || data.agent) {
             agentClients.add(ws);
             ws.data.agent = {
@@ -1010,6 +1176,7 @@ const server = Bun.serve({
       }
     },
     close(ws: ServerWebSocket<any>, code: number, reason: string) {
+      touchActivity();
       const clientId = ws.data?.clientId || "unknown";
       logger.info(`WebSocket closed for client ${clientId}: Code ${code}, Reason: ${reason || 'No reason provided'}`);
 
@@ -1079,6 +1246,24 @@ const server = Bun.serve({
 
 logger.info(`Claude to Figma WebSocket server running on port ${server.port}`);
 logger.info(`Status endpoint available at http://localhost:${server.port}/status`);
+if (idleTimeoutMs > 0) {
+  logger.info(`Idle auto-shutdown enabled: ${Math.round(idleTimeoutMs / 1000)}s`);
+  const idleCheckTimer = setInterval(() => {
+    if (
+      stats.activeConnections === 0 &&
+      pluginClients.size === 0 &&
+      agentClients.size === 0 &&
+      Date.now() - lastActivityAt >= idleTimeoutMs
+    ) {
+      logger.info(`No active connections for ${Math.round(idleTimeoutMs / 1000)}s — shutting down relay cleanly`);
+      server.stop(true);
+      process.exit(0);
+    }
+  }, 30_000);
+  if (typeof (idleCheckTimer as any).unref === "function") {
+    (idleCheckTimer as any).unref();
+  }
+}
 
 // Print server stats every 5 minutes
 setInterval(() => {

@@ -16,13 +16,16 @@ Complete reference of the tools AI agents can use to interact with Figma.
 | `get_nodes_info` | Multiple elements info | Batch inspection |
 | `scan_text_nodes` | Find all text nodes | Text audit and update |
 | `get_styles` | Document styles | Color and text style audit |
-| `join_channel` | Connect to Figma | Establish communication |
+| `list_channels` | List connected Figma files | See all open Figma files (with document names) and switch files via `join_channel` |
+| `join_channel` | Connect to Figma | Establish communication (auto-joins when only 1 file is open) |
 | `export_node_as_image` | Export assets | Generate design assets |
 | `get_pages` | List pages | View all document pages |
 | `create_page` | Create page | Add a new page to the document |
 | `delete_page` | Delete page | Remove a specific page |
 | `rename_page` | Rename page | Change a page's name |
 | `set_current_page` | Switch page | Go to a specific page |
+
+> **Auto-Join & Multi-File Note:** When **1 Figma file** is connected, you don't need to call `join_channel` — any Figma tool call auto-joins it (and multiple AI agents safely share that file via the relay's FIFO queue). When **2+ Figma files** are connected, auto-join asks you to disambiguate; use `list_channels` to see document names + channel IDs, then `join_channel(<id>)` to pick or switch files.
 
 ## Image tools
 

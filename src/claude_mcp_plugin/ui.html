@@ -2,55 +2,55 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Claude Talk to Figma</title>
+    <title>AI Talk to Figma</title>
     <style>
       :root {
-        --bg: var(--figma-color-bg, #1e1e1e);
-        --bg-secondary: var(--figma-color-bg-secondary, #2c2c2c);
-        --bg-tertiary: var(--figma-color-bg-tertiary, #383838);
+        --bg: var(--figma-color-bg, #2c2c2c);
+        --bg-secondary: var(--figma-color-bg-secondary, #383838);
+        --bg-tertiary: var(--figma-color-bg-tertiary, #444444);
         --bg-hover: var(--figma-color-bg-hover, rgba(255, 255, 255, 0.08));
         --text: var(--figma-color-text, #ffffff);
         --text-secondary: var(--figma-color-text-secondary, rgba(255, 255, 255, 0.7));
         --text-tertiary: var(--figma-color-text-tertiary, rgba(255, 255, 255, 0.45));
-        --border: var(--figma-color-border, rgba(255, 255, 255, 0.12));
-        --border-strong: var(--figma-color-border-strong, rgba(255, 255, 255, 0.24));
+        --border: var(--figma-color-border, rgba(255, 255, 255, 0.1));
+        --border-strong: var(--figma-color-border-strong, rgba(255, 255, 255, 0.22));
         --brand: var(--figma-color-bg-brand, #0d99ff);
         --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
         --on-brand: var(--figma-color-text-onbrand, #ffffff);
 
         --status-ok: #14ae5c;
-        --status-ok-bg: rgba(20, 174, 92, 0.14);
+        --status-ok-bg: rgba(20, 174, 92, 0.15);
         --status-warn: #f2994a;
-        --status-warn-bg: rgba(242, 153, 74, 0.15);
+        --status-warn-bg: rgba(242, 153, 74, 0.16);
         --status-err: #f24822;
-        --status-err-bg: rgba(242, 72, 34, 0.15);
+        --status-err-bg: rgba(242, 72, 34, 0.16);
       }
 
       body.theme-light {
         --bg: #ffffff;
-        --bg-secondary: #f5f5f5;
-        --bg-tertiary: #ebebeb;
+        --bg-secondary: #f0f0f0;
+        --bg-tertiary: #e5e5e5;
         --bg-hover: rgba(0, 0, 0, 0.05);
         --text: #1e1e1e;
         --text-secondary: rgba(0, 0, 0, 0.65);
         --text-tertiary: rgba(0, 0, 0, 0.42);
-        --border: rgba(0, 0, 0, 0.1);
-        --border-strong: rgba(0, 0, 0, 0.22);
+        --border: rgba(0, 0, 0, 0.09);
+        --border-strong: rgba(0, 0, 0, 0.2);
         --brand: #0d99ff;
         --brand-hover: #007be5;
         --on-brand: #ffffff;
       }
 
       body.theme-dark {
-        --bg: #1e1e1e;
-        --bg-secondary: #2c2c2c;
-        --bg-tertiary: #383838;
+        --bg: #2c2c2c;
+        --bg-secondary: #383838;
+        --bg-tertiary: #444444;
         --bg-hover: rgba(255, 255, 255, 0.08);
         --text: #ffffff;
         --text-secondary: rgba(255, 255, 255, 0.7);
         --text-tertiary: rgba(255, 255, 255, 0.45);
-        --border: rgba(255, 255, 255, 0.12);
-        --border-strong: rgba(255, 255, 255, 0.24);
+        --border: rgba(255, 255, 255, 0.1);
+        --border-strong: rgba(255, 255, 255, 0.22);
         --brand: #0d99ff;
         --brand-hover: #007be5;
         --on-brand: #ffffff;
@@ -80,55 +80,73 @@
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        gap: 10px;
+        gap: 0;
         height: 100vh;
-        padding: 12px;
+        padding: 0;
       }
 
-      /* ── Row 1: Compact Header ───────────────────────────────────────── */
+      /* ── Row 1: Compact Figma UI3 Header ─────────────────────────────── */
       .mcp-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        height: 24px;
+        height: 40px;
+        padding: 0 10px 0 12px;
         gap: 8px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
       }
 
       .mcp-brand {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
+        flex: 1;
         min-width: 0;
+        overflow: hidden;
       }
 
       .mcp-logo {
-        width: 16px;
-        height: 16px;
+        width: 18px;
+        height: 18px;
+        padding: 3px;
+        border-radius: 5px;
         flex-shrink: 0;
-        color: var(--brand);
+        background: var(--brand);
+        color: #ffffff;
       }
 
       .mcp-title {
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 600;
         letter-spacing: -0.01em;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .mcp-pill {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         height: 18px;
         padding: 0 7px;
+        border: 0;
         border-radius: 999px;
+        font-family: inherit;
         font-size: 10px;
         font-weight: 600;
         letter-spacing: 0.01em;
         white-space: nowrap;
+        flex-shrink: 0;
         background: var(--status-err-bg);
         color: var(--status-err);
-        transition: background-color 150ms ease, color 150ms ease;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease, filter 120ms ease;
+      }
+
+      .mcp-pill:hover {
+        filter: brightness(1.12);
       }
 
       .mcp-pill[data-state="connected"] {
@@ -180,15 +198,15 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 24px;
-        height: 24px;
+        width: 22px;
+        height: 22px;
         padding: 0;
         border: 1px solid transparent;
-        border-radius: 6px;
+        border-radius: 5px;
         background: transparent;
         color: var(--text-secondary);
         cursor: pointer;
-        transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
       }
 
       .icon-btn:hover {
@@ -214,16 +232,16 @@
         outline-offset: 1px;
       }
 
-      /* ── Row 2: Channel Card / Inline Settings ───────────────────────── */
+      /* ── Row 2: Full-Bleed Inspector Body ────────────────────────────── */
       .mcp-card {
         flex: 1;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        padding: 10px 11px;
-        border-radius: 8px;
-        background: var(--bg-secondary);
-        border: 1px solid var(--border);
+        padding: 10px 12px;
+        border-radius: 0;
+        background: transparent;
+        border: 0;
         min-height: 0;
       }
 
@@ -261,24 +279,29 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        height: 32px;
-        padding: 0 10px;
-        border-radius: 6px;
-        background: var(--bg);
-        border: 1px solid var(--border);
+        height: 28px;
+        padding: 0 9px;
+        border-radius: 5px;
+        background: var(--bg-secondary);
+        border: 1px solid transparent;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.04em;
         color: var(--text);
         cursor: pointer;
         user-select: text;
-        transition: border-color 150ms ease, background-color 150ms ease;
+        transition: border-color 120ms ease, background-color 120ms ease;
         min-width: 0;
       }
 
       .channel-chip:hover {
         border-color: var(--border-strong);
+      }
+
+      .channel-chip:focus-visible {
+        border-color: var(--brand);
+        outline: none;
       }
 
       .channel-chip.is-empty {
@@ -295,16 +318,16 @@
         align-items: center;
         justify-content: center;
         gap: 5px;
-        height: 30px;
-        padding: 0 11px;
-        border-radius: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 5px;
         border: 1px solid transparent;
         font-family: inherit;
         font-size: 11px;
         font-weight: 600;
         cursor: pointer;
         white-space: nowrap;
-        transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
       }
 
       .btn:disabled {
@@ -313,9 +336,9 @@
       }
 
       .btn-copy {
-        height: 32px;
-        min-width: 72px;
-        background: var(--bg-tertiary);
+        height: 28px;
+        min-width: 58px;
+        background: var(--bg-secondary);
         color: var(--text);
         border-color: var(--border);
       }
@@ -374,18 +397,63 @@
         gap: 6px;
       }
 
+      .settings-theme-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .settings-theme-label {
+        font-size: 11px;
+        color: var(--text-secondary);
+        font-weight: 500;
+      }
+
+      .settings-actions-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .settings-actions-row .btn {
+        flex: 1;
+        height: 26px;
+        font-size: 10px;
+      }
+
+      .btn-danger-ghost {
+        background: transparent;
+        border: 1px solid var(--border);
+        color: var(--status-err);
+      }
+
+      .btn-danger-ghost:hover {
+        background: var(--status-err-bg);
+        border-color: var(--status-err);
+      }
+
       .port-input {
         flex: 1;
-        height: 32px;
-        padding: 0 10px;
-        border-radius: 6px;
-        border: 1px solid var(--border);
-        background: var(--bg);
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 5px;
+        border: 1px solid transparent;
+        background: var(--bg-secondary);
         color: var(--text);
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 12px;
         font-variant-numeric: tabular-nums;
         min-width: 0;
+      }
+
+      .port-input:hover {
+        border-color: var(--border-strong);
+      }
+
+      .port-input:focus {
+        border-color: var(--brand);
+        outline: none;
       }
 
       /* ── Row 3: Activity & Footer Action ─────────────────────────────── */
@@ -394,7 +462,10 @@
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        height: 30px;
+        height: 44px;
+        padding: 0 12px;
+        border-top: 1px solid var(--border);
+        flex-shrink: 0;
       }
 
       .activity-slot {
@@ -498,16 +569,20 @@
       }
 
       body.is-collapsed .mcp-shell {
-        padding: 10px 12px;
+        padding: 0;
         gap: 0;
         justify-content: center;
+      }
+
+      body.is-collapsed .mcp-header {
+        height: 44px;
+        border-bottom: 0;
       }
 
       body.is-collapsed .mcp-card,
       body.is-collapsed .mcp-footer,
       body.is-collapsed #btn-stats,
-      body.is-collapsed #btn-settings,
-      body.is-collapsed #btn-theme {
+      body.is-collapsed #btn-settings {
         display: none !important;
       }
 
@@ -521,14 +596,31 @@
 
       /* ── Inline Token Stats View ─────────────────────────────────────── */
       .telemetry--clickable {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 5px;
+        background: var(--bg-secondary);
+        border: 1px solid transparent;
         cursor: pointer;
-        transition: color 150ms ease;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+      }
+
+      .telemetry--clickable::after {
+        content: "›";
+        font-size: 13px;
+        line-height: 1;
+        color: var(--text-tertiary);
+        flex-shrink: 0;
       }
 
       .telemetry--clickable:hover {
         color: var(--text);
-        text-decoration: underline;
-        text-underline-offset: 2px;
+        background: var(--bg-hover);
+        border-color: var(--border);
       }
 
       .card-view {
@@ -888,11 +980,11 @@
             <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.7" />
             <path d="M9 11.75h5.5M11.75 9v5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
           </svg>
-          <span class="mcp-title">Talk to Figma</span>
-          <span id="status-pill" class="mcp-pill" data-state="disconnected">
+          <span class="mcp-title">AI Talk to Figma</span>
+          <button id="status-pill" class="mcp-pill" type="button" data-state="disconnected" title="Open live status dashboard">
             <span class="mcp-dot"></span>
             <span id="status-pill-text">Offline</span>
-          </span>
+          </button>
         </div>
         <div class="mcp-header-actions">
           <button id="btn-stats" class="icon-btn" type="button" title="MCP token usage" aria-label="MCP token usage">
@@ -902,7 +994,7 @@
               <rect x="11.2" y="2" width="2.8" height="12" rx="0.8" fill="currentColor" opacity="0.85" />
             </svg>
           </button>
-          <button id="btn-settings" class="icon-btn" type="button" title="Relay port settings" aria-label="Relay port settings">
+          <button id="btn-settings" class="icon-btn" type="button" title="Settings" aria-label="Settings">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path
                 d="M6.6 1.8h2.8l.4 1.6a4.8 4.8 0 0 1 1.1.6l1.5-.6 1.4 2.4-1.2 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.2 1.1-1.4 2.4-1.5-.6c-.3.2-.7.5-1.1.6l-.4 1.6H6.6l-.4-1.6a4.8 4.8 0 0 1-1.1-.6l-1.5.6-1.4-2.4 1.2-1.1A4.8 4.8 0 0 1 3.3 8c0-.4 0-.7.1-1.1L2.2 5.8l1.4-2.4 1.5.6c.3-.2.7-.5 1.1-.6l.4-1.6Z"
@@ -911,15 +1003,6 @@
                 stroke-linejoin="round"
               />
               <circle cx="8" cy="8" r="1.9" stroke="currentColor" stroke-width="1.3" />
-            </svg>
-          </button>
-          <button id="btn-theme" class="icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
-            <svg id="icon-sun" class="hidden" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4" />
-              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-            </svg>
-            <svg id="icon-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
             </svg>
           </button>
           <button id="btn-mini-channel" class="mini-channel" type="button" title="Click to copy channel" disabled>—</button>
@@ -997,7 +1080,7 @@
         <!-- Inline Settings View -->
         <div id="view-settings" class="card-view hidden">
           <div class="card-top">
-            <span class="card-label">Relay Port</span>
+            <span class="card-label">Settings</span>
             <button id="btn-close-settings" class="icon-btn icon-btn--sm" type="button" title="Back to channel" aria-label="Close settings">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -1007,10 +1090,22 @@
 
           <div class="port-row">
             <input id="input-port" class="port-input" type="number" min="1024" max="65535" value="3055" aria-label="Relay server port" />
-            <button id="btn-save-port" class="btn btn-primary" type="button" style="height: 32px;">Save</button>
+            <button id="btn-save-port" class="btn btn-primary" type="button">Save</button>
           </div>
 
-          <div class="telemetry">Default :3055 · Stored in Figma</div>
+          <div class="settings-theme-row">
+            <span class="settings-theme-label">Theme</span>
+            <div class="stats-seg" role="group" aria-label="Plugin theme">
+              <button id="btn-theme-auto" class="stats-seg-btn is-active" type="button" aria-pressed="true">Auto</button>
+              <button id="btn-theme-light" class="stats-seg-btn" type="button" aria-pressed="false">Light</button>
+              <button id="btn-theme-dark" class="stats-seg-btn" type="button" aria-pressed="false">Dark</button>
+            </div>
+          </div>
+
+          <div class="settings-actions-row">
+            <button id="btn-open-dashboard" class="btn btn-secondary" type="button">Open Dashboard ↗</button>
+            <button id="btn-stop-relay" class="btn btn-danger-ghost" type="button">Stop Relay</button>
+          </div>
         </div>
       </section>
 
@@ -1061,6 +1156,7 @@
             topLimit: 10,
             lastCommandLabel: null,
             channel: null,
+            documentName: null,
             manualDisconnect: false,
             reconnectAttempts: 0,
             reconnectTimer: null,
@@ -1078,6 +1174,9 @@
             statusPillText: document.getElementById("status-pill-text"),
             btnStats: document.getElementById("btn-stats"),
             btnSettings: document.getElementById("btn-settings"),
+            btnOpenDashboard: document.getElementById("btn-open-dashboard"),
+            btnStopRelay: document.getElementById("btn-stop-relay"),
+            channelLabel: document.querySelector("#view-channel .card-label"),
             btnCloseSettings: document.getElementById("btn-close-settings"),
             btnCloseStats: document.getElementById("btn-close-stats"),
             btnTopLimit: document.getElementById("btn-top-limit"),
@@ -1085,11 +1184,11 @@
             btnStatsCommands: document.getElementById("btn-stats-commands"),
             btnStatsAgents: document.getElementById("btn-stats-agents"),
             btnStatsBack: document.getElementById("btn-stats-back"),
-            btnTheme: document.getElementById("btn-theme"),
+            btnThemeAuto: document.getElementById("btn-theme-auto"),
+            btnThemeLight: document.getElementById("btn-theme-light"),
+            btnThemeDark: document.getElementById("btn-theme-dark"),
             btnMiniChannel: document.getElementById("btn-mini-channel"),
             btnCollapse: document.getElementById("btn-collapse"),
-            iconSun: document.getElementById("icon-sun"),
-            iconMoon: document.getElementById("icon-moon"),
             viewChannel: document.getElementById("view-channel"),
             viewSettings: document.getElementById("view-settings"),
             viewStats: document.getElementById("view-stats"),
@@ -1131,6 +1230,9 @@
 
           this.ui.btnRegen.addEventListener("click", () => this.regenerateChannel());
 
+          this.ui.statusPill.addEventListener("click", () => this.openDashboard());
+          this.ui.btnOpenDashboard.addEventListener("click", () => this.openDashboard());
+          this.ui.btnStopRelay.addEventListener("click", () => this.stopRelay());
           this.ui.btnStats.addEventListener("click", () => {
             this.setCardView(this.state.activeCardView === "stats" ? "channel" : "stats");
           });
@@ -1161,7 +1263,9 @@
             if (e.key === "Escape") this.toggleSettings(false);
           });
 
-          this.ui.btnTheme.addEventListener("click", () => this.toggleTheme());
+          this.ui.btnThemeAuto.addEventListener("click", () => this.setTheme("auto"));
+          this.ui.btnThemeLight.addEventListener("click", () => this.setTheme("light"));
+          this.ui.btnThemeDark.addEventListener("click", () => this.setTheme("dark"));
           this.ui.btnMiniChannel.addEventListener("click", () => this.copyCurrentChannel());
           this.ui.btnCollapse.addEventListener("click", () => this.setCollapsed(!this.state.collapsed, true));
 
@@ -1182,6 +1286,8 @@
             ? 44
             : this.state.activeCardView === "stats"
             ? 288
+            : this.state.activeCardView === "settings"
+            ? 240
             : 216;
           parent.postMessage(
             {
@@ -1213,34 +1319,30 @@
         }
 
         applyTheme(theme) {
-          this.state.theme = theme || "auto";
+          this.state.theme = theme === "light" || theme === "dark" ? theme : "auto";
           document.body.classList.remove("theme-light", "theme-dark");
           if (this.state.theme === "light") {
             document.body.classList.add("theme-light");
-            this.ui.iconSun.classList.add("hidden");
-            this.ui.iconMoon.classList.remove("hidden");
           } else if (this.state.theme === "dark") {
             document.body.classList.add("theme-dark");
-            this.ui.iconSun.classList.remove("hidden");
-            this.ui.iconMoon.classList.add("hidden");
-          } else {
-            // Auto follows Figma's --figma-color-* tokens; detect brightness roughly for icon
-            const bg = getComputedStyle(document.body).backgroundColor || "";
-            const m = bg.match(/\d+/g);
-            const isLight = m ? (Number(m[0]) + Number(m[1]) + Number(m[2])) / 3 > 128 : false;
-            this.ui.iconSun.classList.toggle("hidden", isLight);
-            this.ui.iconMoon.classList.toggle("hidden", !isLight);
           }
+          const map = {
+            auto: this.ui.btnThemeAuto,
+            light: this.ui.btnThemeLight,
+            dark: this.ui.btnThemeDark,
+          };
+          Object.entries(map).forEach(([key, btn]) => {
+            if (!btn) return;
+            const active = this.state.theme === key;
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-pressed", String(active));
+          });
         }
 
-        toggleTheme() {
-          const currentlyDark =
-            this.state.theme === "dark" ||
-            (this.state.theme === "auto" && !this.ui.iconSun.classList.contains("hidden"));
-          const nextTheme = currentlyDark ? "light" : "dark";
+        setTheme(nextTheme) {
           this.applyTheme(nextTheme);
           parent.postMessage(
-            { pluginMessage: { type: "update-settings", theme: nextTheme } },
+            { pluginMessage: { type: "update-settings", theme: this.state.theme } },
             "*"
           );
         }
@@ -1529,22 +1631,58 @@
           }
         }
 
+        openDashboard() {
+          parent.postMessage(
+            {
+              pluginMessage: {
+                type: "open-external",
+                url: `http://localhost:${this.state.serverPort}/status`,
+              },
+            },
+            "*"
+          );
+        }
+
+        async stopRelay() {
+          const port = this.state.serverPort;
+          try {
+            await fetch(`http://localhost:${port}/shutdown`, { method: "POST" });
+            this.disconnect();
+            this.toggleSettings(false);
+            this.renderTelemetry(`Relay stopped on :${port}`, "warn");
+          } catch (err) {
+            this.renderTelemetry(`Relay not running on :${port}`, "warn");
+          }
+        }
+
         updateConnectionUI(connState, pillLabel) {
           this.ui.statusPill.setAttribute("data-state", connState);
           this.ui.statusPillText.textContent = pillLabel;
 
+          if (this.ui.channelLabel) {
+            this.ui.channelLabel.title = this.state.documentName
+              ? `Document: ${this.state.documentName}`
+              : "Channel ID";
+          }
+
           if (connState === "connected") {
             this.ui.btnToggleConn.textContent = "Disconnect";
             this.ui.btnToggleConn.className = "btn btn-secondary";
-            this.ui.idleIndicator.textContent = `Idle · :${this.state.serverPort}`;
+            const docPart = this.state.documentName ? `${this.state.documentName} · ` : "";
+            this.ui.idleIndicator.textContent = `${docPart}:${this.state.serverPort}`;
+            this.ui.idleIndicator.title = this.state.documentName
+              ? `${this.state.documentName} on :${this.state.serverPort}`
+              : `Connected on :${this.state.serverPort}`;
           } else if (connState === "connecting") {
             this.ui.btnToggleConn.textContent = "Cancel";
             this.ui.btnToggleConn.className = "btn btn-secondary";
-            this.ui.idleIndicator.textContent = `Connecting · :${this.state.serverPort}…`;
+            this.ui.idleIndicator.textContent = `Waiting · :${this.state.serverPort}…`;
+            this.ui.idleIndicator.title = "";
           } else {
             this.ui.btnToggleConn.textContent = "Connect";
             this.ui.btnToggleConn.className = "btn btn-primary";
             this.ui.idleIndicator.textContent = `Ready to connect · :${this.state.serverPort}`;
+            this.ui.idleIndicator.title = "";
           }
 
           this.renderChannelChip();
@@ -1640,6 +1778,7 @@
                   type: "join",
                   role: "plugin",
                   channel: channelName.trim(),
+                  ...(this.state.documentName ? { documentName: this.state.documentName } : {}),
                 })
               );
             };
@@ -1657,6 +1796,7 @@
                     this.state.channel = data.channel || this.state.channel;
                     this.updateConnectionUI("connected", "Live");
                     this.renderTelemetry();
+                    parent.postMessage({ pluginMessage: { type: "request-thumbnail" } }, "*");
 
                     parent.postMessage(
                       {
@@ -1694,12 +1834,11 @@
               this.renderAgentPresence();
 
               if (!this.state.manualDisconnect) {
-                const delayMs = Math.min(15000, 1000 * Math.pow(2, this.state.reconnectAttempts));
+                const delayMs = Math.min(4000, 1000 * Math.pow(2, this.state.reconnectAttempts));
                 this.state.reconnectAttempts += 1;
-                const delaySec = Math.round(delayMs / 1000);
-                this.updateConnectionUI("connecting", "Retrying");
+                this.updateConnectionUI("connecting", "Waiting");
                 this.renderTelemetry(
-                  `Relay offline on :${this.state.serverPort} · Retrying in ${delaySec}s`,
+                  `Waiting for AI client on :${this.state.serverPort}…`,
                   "warn"
                 );
                 this.state.reconnectTimer = setTimeout(() => {
@@ -1879,6 +2018,10 @@
           switch (message.type) {
             case "settings-loaded": {
               this.state.settingsLoaded = true;
+              this.state.documentName = message.documentName || null;
+              if (this.ui.channelLabel && this.state.documentName) {
+                this.ui.channelLabel.title = `Document: ${this.state.documentName}`;
+              }
               const s = message.settings || {};
               const savedPort = s.serverPort ? Number(s.serverPort) : 3055;
               const prevPort = this.state.serverPort;
@@ -1918,6 +2061,22 @@
             case "command_progress":
               this.updateProgress(message);
               this.sendProgressUpdate(message);
+              break;
+            case "file-thumbnail":
+              if (this.state.connected && this.state.socket && message.thumbnailBase64) {
+                try {
+                  this.state.socket.send(
+                    JSON.stringify({
+                      type: "plugin_meta",
+                      channel: this.state.channel,
+                      documentName: message.documentName || this.state.documentName || undefined,
+                      thumbnailBase64: message.thumbnailBase64,
+                    })
+                  );
+                } catch (err) {
+                  debugLog("Failed to send thumbnail metadata:", err);
+                }
+              }
               break;
           }
         }
@@ -2214,8 +2373,8 @@
 
           if (agents.length === 0) {
             el.classList.add("is-empty");
-            el.innerHTML = '<span class="agent-presence-label">No agents</span>';
-            el.title = "Waiting for an AI agent to join this channel";
+            el.innerHTML = '<span class="agent-presence-label">Auto-join ready</span>';
+            el.title = "Auto-join ready — prompt your AI directly, or copy channel for multi-file";
             return;
           }
 

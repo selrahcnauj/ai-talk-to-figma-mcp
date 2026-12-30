@@ -1,5 +1,9 @@
 import WebSocket from "ws";
 import { v4 as uuidv4 } from "uuid";
+import { spawn } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { logger } from "./logger";
 import { serverUrl, defaultPort, WS_URL, reconnectInterval } from "../config/config";
 import { FigmaCommand, FigmaResponse, CommandProgressUpdate, PendingRequest, ProgressMessage } from "../types";
@@ -8,6 +12,11 @@ import { FigmaCommand, FigmaResponse, CommandProgressUpdate, PendingRequest, Pro
 let ws: WebSocket | null = null;
 let currentChannel: string | null = null;
 let lastJoinedChannel: string | null = null;
+let channelJoinedExplicitly = false;
+let relayStartPromise: Promise<boolean> | null = null;
+let connectPromise: Promise<void> | null = null;
+let autoJoinPromise: Promise<string> | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Stable session ID for this MCP process — survives reconnections.
 // Sent in join messages so the server can deduplicate reconnecting agents
@@ -147,11 +156,224 @@ export function setAgentIdentity(rawName?: string, version?: string): void {
 // Map of pending requests for promise tracking
 const pendingRequests = new Map<string, PendingRequest>();
 
+export interface RelayChannelStatus {
+  channel: string;
+  documentName?: string;
+  queueDepth?: number;
+  isProcessing?: boolean;
+  pluginCount: number;
+  agentCount?: number;
+}
+
+export interface RelayStatusResponse {
+  status: string;
+  pid?: number;
+  port?: number;
+  idleTimeoutMs?: number;
+  uptime?: number;
+  queue?: {
+    channels?: RelayChannelStatus[];
+    pendingRequests?: number;
+    agentCount?: number;
+    pluginCount?: number;
+  };
+}
+
+function getStatusUrl(port: number = defaultPort): string {
+  const protocol = serverUrl === "localhost" ? "http" : "https";
+  return serverUrl === "localhost"
+    ? `${protocol}://${serverUrl}:${port}/status`
+    : `${protocol}://${serverUrl}/status`;
+}
+
+/**
+ * Check if the WebSocket relay HTTP status endpoint is healthy.
+ */
+export async function isRelayHealthy(port: number = defaultPort, timeoutMs: number = 1000): Promise<RelayStatusResponse | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(getStatusUrl(port), { signal: controller.signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as RelayStatusResponse;
+    return data && data.status === "running" ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function resolveSocketScriptPath(): string | null {
+  const candidates = [
+    path.resolve(__dirname, "../socket.js"),
+    path.resolve(__dirname, "../../dist/socket.js"),
+    path.resolve(process.cwd(), "dist/socket.js"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function resolveTrayScriptPath(): string | null {
+  const candidates = [
+    path.resolve(__dirname, "../../launcher/talk-to-figma-tray.ps1"),
+    path.resolve(__dirname, "../launcher/talk-to-figma-tray.ps1"),
+    path.resolve(process.cwd(), "launcher/talk-to-figma-tray.ps1"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function resolveBunExecutable(): string | null {
+  if (typeof process.versions === "object" && (process.versions as any).bun) {
+    return process.execPath;
+  }
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, ".bun", "bin", process.platform === "win32" ? "bun.exe" : "bun"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return "bun";
+}
+
+/**
+ * Ensure the local WebSocket relay is running, spawning dist/socket.js detached if needed.
+ */
+export async function ensureRelayRunning(port: number = defaultPort): Promise<boolean> {
+  if (serverUrl !== "localhost" || process.env.FIGMA_MCP_AUTO_RELAY === "false") {
+    return (await isRelayHealthy(port)) !== null;
+  }
+
+  if (relayStartPromise) {
+    return relayStartPromise;
+  }
+
+  relayStartPromise = (async () => {
+    const existing = await isRelayHealthy(port);
+    if (existing) {
+      return true;
+    }
+
+    const socketPath = resolveSocketScriptPath();
+    if (!socketPath) {
+      logger.warn("Auto-relay: dist/socket.js not found. Build the project first (bun run build:win / bun run build).");
+      return false;
+    }
+
+    const useTray = process.platform === "win32" && process.env.FIGMA_MCP_TRAY !== "false";
+    const trayScript = useTray ? resolveTrayScriptPath() : null;
+    const envIdle = process.env.FIGMA_MCP_RELAY_IDLE_MS;
+
+    let pollDeadlineMs = 5000;
+    let pollIntervalMs = 150;
+
+    if (trayScript) {
+      // Tray mode defaults to staying open until the user quits via tray or socket:stop
+      const idleMs = envIdle !== undefined && envIdle !== "" ? Math.max(0, Math.floor(Number(envIdle))) : 0;
+      const psArgs = [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-File",
+        trayScript,
+        "-Port",
+        String(port),
+        "-IdleTimeoutMs",
+        String(Number.isFinite(idleMs) ? idleMs : 0),
+      ];
+      pollDeadlineMs = 8000;
+      pollIntervalMs = 200;
+
+      logger.info(`Auto-relay: starting Windows System Tray launcher (${trayScript})`);
+      try {
+        const child = spawn("powershell.exe", psArgs, {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+          cwd: path.resolve(path.dirname(socketPath), ".."),
+        });
+        child.on("error", (err) => {
+          logger.warn(`Auto-relay tray spawn error: ${err instanceof Error ? err.message : String(err)}`);
+        });
+        child.unref();
+      } catch (err) {
+        logger.warn(`Auto-relay failed to spawn tray: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    } else {
+      const bunExe = resolveBunExecutable();
+      if (!bunExe) {
+        logger.warn("Auto-relay: bun executable not found.");
+        return false;
+      }
+
+      const idleMs = envIdle !== undefined && envIdle !== "" ? Number(envIdle) : 300000;
+      const args = ["run", socketPath, `--port=${port}`];
+      if (Number.isFinite(idleMs) && idleMs > 0) {
+        args.push(`--idle-timeout=${Math.floor(idleMs)}`);
+      }
+
+      logger.info(`Auto-relay: starting relay server (${bunExe} ${args.join(" ")})`);
+      try {
+        const child = spawn(bunExe, args, {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+          cwd: path.resolve(path.dirname(socketPath), ".."),
+        });
+        child.on("error", (err) => {
+          logger.warn(`Auto-relay spawn error: ${err instanceof Error ? err.message : String(err)}`);
+        });
+        child.unref();
+      } catch (err) {
+        logger.warn(`Auto-relay failed to spawn: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    }
+
+    const deadline = Date.now() + pollDeadlineMs;
+    while (Date.now() < deadline) {
+      const status = await isRelayHealthy(port, 500);
+      if (status) {
+        logger.info(`Auto-relay: relay is healthy on port ${port} (pid=${status.pid ?? "unknown"})`);
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+
+    logger.warn(`Auto-relay: relay did not become healthy on port ${port} within ${Math.round(pollDeadlineMs / 1000)}s`);
+    return false;
+  })().finally(() => {
+    relayStartPromise = null;
+  });
+
+  return relayStartPromise;
+}
+
 /**
  * Connects to the Figma server via WebSocket.
  * @param port - Optional port for the connection (defaults to defaultPort from config)
  */
 export function connectToFigma(port: number = defaultPort) {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
   // If already connected, do nothing
   if (ws && ws.readyState === WebSocket.OPEN) {
     logger.info('Already connected to Figma');
@@ -201,7 +423,7 @@ export function connectToFigma(port: number = defaultPort) {
           }));
           currentChannel = rejoinChannel;
         } catch (err) {
-          logger.error(`Failed to auto-rejoin channel ${rejoinChannel}:`, err);
+          logger.error(`Failed to auto-rejoin channel ${rejoinChannel}: ${err instanceof Error ? err.message : String(err)}`);
           currentChannel = null;
         }
       } else {
@@ -328,36 +550,165 @@ export function connectToFigma(port: number = defaultPort) {
       // Attempt to reconnect with exponential backoff
       const backoff = Math.min(30000, reconnectInterval * Math.pow(1.5, Math.floor(Math.random() * 5))); // Max 30s
       logger.info(`Attempting to reconnect in ${backoff/1000} seconds...`);
-      setTimeout(() => connectToFigma(port), backoff);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectToFigma(port);
+      }, backoff);
     });
     
   } catch (error) {
     logger.error(`Failed to create WebSocket connection: ${error instanceof Error ? error.message : String(error)}`);
     // Attempt to reconnect after a delay
-    setTimeout(() => connectToFigma(port), reconnectInterval);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectToFigma(port);
+    }, reconnectInterval);
   }
+}
+
+/**
+ * Ensure the relay server is running and this MCP process has an open WebSocket connection.
+ */
+export async function ensureConnected(port: number = defaultPort): Promise<void> {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    return;
+  }
+
+  if (connectPromise) {
+    return connectPromise;
+  }
+
+  connectPromise = (async () => {
+    await ensureRelayRunning(port);
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      return;
+    }
+
+    connectToFigma(port);
+
+    await new Promise<void>((resolve, reject) => {
+      const socket = ws;
+      if (!socket) {
+        reject(new Error("Could not initialize WebSocket connection to Figma relay."));
+        return;
+      }
+      if (socket.readyState === WebSocket.OPEN) {
+        resolve();
+        return;
+      }
+
+      const timeout = setTimeout(() => {
+        cleanup();
+        reject(new Error(`Timed out connecting to Figma relay on port ${port}.`));
+      }, 5000);
+
+      const onOpen = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = (err: Error) => {
+        cleanup();
+        reject(new Error(`Failed to connect to Figma relay: ${err.message}`));
+      };
+      const onClose = (code: number, reason: Buffer) => {
+        cleanup();
+        reject(new Error(`Connection to Figma relay closed (${code}): ${reason?.toString() || "No reason provided"}`));
+      };
+
+      const cleanup = () => {
+        clearTimeout(timeout);
+        socket.removeListener("open", onOpen);
+        socket.removeListener("error", onError);
+        socket.removeListener("close", onClose);
+      };
+
+      socket.once("open", onOpen);
+      socket.once("error", onError);
+      socket.once("close", onClose);
+    });
+  })().finally(() => {
+    connectPromise = null;
+  });
+
+  return connectPromise;
+}
+
+/**
+ * Auto-join an active Figma plugin channel when no channel has been joined yet.
+ * Handles 0, 1, and 2+ connected plugin edge cases explicitly.
+ */
+export async function ensureChannelJoined(port: number = defaultPort): Promise<string> {
+  if (currentChannel) {
+    return currentChannel;
+  }
+
+  if (autoJoinPromise) {
+    return autoJoinPromise;
+  }
+
+  autoJoinPromise = (async () => {
+    const status = await isRelayHealthy(port);
+    if (!status) {
+      throw new Error(
+        `Figma relay is not reachable at http://${serverUrl}:${port}/status. Ensure the relay can start or run "bun run socket".`
+      );
+    }
+
+    const channels = status.queue?.channels || [];
+    const active = channels.filter((c) => c && c.pluginCount > 0);
+
+    if (active.length === 0) {
+      throw new Error(
+        `No Figma plugin is currently connected to the relay (http://${serverUrl}:${port}). Open the "AI Talk to Figma" plugin in Figma Desktop and try again.`
+      );
+    }
+
+    if (active.length > 1) {
+      const list = active
+        .map((c) => (c.documentName ? `"${c.documentName}" (${c.channel})` : c.channel))
+        .join(", ");
+      throw new Error(
+        `Multiple Figma plugins are connected (${list}). Call join_channel with the specific channel ID you want to target.`
+      );
+    }
+
+    const targetChannel = active[0].channel;
+    logger.info(`Auto-joining single active Figma plugin channel: ${targetChannel}`);
+    await joinChannel(targetChannel, false);
+    return targetChannel;
+  })().finally(() => {
+    autoJoinPromise = null;
+  });
+
+  return autoJoinPromise;
 }
 
 /**
  * Join a specific channel in Figma.
  * @param channelName - Name of the channel to join
+ * @param explicit - Whether the user/agent explicitly selected this channel (default true)
  * @returns Promise that resolves when successfully joined the channel
  */
-export async function joinChannel(channelName: string): Promise<void> {
+export async function joinChannel(channelName: string, explicit: boolean = true): Promise<void> {
+  await ensureConnected();
+
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     throw new Error("Not connected to Figma");
   }
 
   try {
-    await sendCommandToFigma("join", { channel: channelName });
+    await sendRawCommand("join", { channel: channelName });
     currentChannel = channelName;
     lastJoinedChannel = channelName;
+    channelJoinedExplicitly = explicit;
 
     try {
-      await sendCommandToFigma("ping", {}, 12000);
+      await sendRawCommand("ping", {}, 12000);
       logger.info(`Joined channel: ${channelName}`);
     } catch (verificationError) {
       currentChannel = null;
+      channelJoinedExplicitly = false;
       const errorMsg = verificationError instanceof Error
         ? verificationError.message
         : String(verificationError);
@@ -371,6 +722,37 @@ export async function joinChannel(channelName: string): Promise<void> {
 }
 
 /**
+ * List all connected Figma plugin channels (with document names when reported).
+ */
+export async function listConnectedChannels(port: number = defaultPort): Promise<{
+  currentChannel: string | null;
+  connectedFiles: Array<{
+    channel: string;
+    documentName: string | null;
+    pluginCount: number;
+    agentCount: number;
+  }>;
+}> {
+  await ensureRelayRunning(port);
+  const status = await isRelayHealthy(port);
+  if (!status) {
+    throw new Error(
+      `Figma relay is not reachable at http://${serverUrl}:${port}/status. Ensure the relay can start or run "bun run socket".`
+    );
+  }
+  const active = (status.queue?.channels || []).filter((c) => c && c.pluginCount > 0);
+  return {
+    currentChannel,
+    connectedFiles: active.map((c) => ({
+      channel: c.channel,
+      documentName: c.documentName || null,
+      pluginCount: c.pluginCount,
+      agentCount: c.agentCount ?? 0,
+    })),
+  };
+}
+
+/**
  * Get the current channel the connection is joined to.
  * @returns The current channel name or null if not connected to any channel
  */
@@ -379,26 +761,27 @@ export function getCurrentChannel(): string | null {
 }
 
 /**
- * Send a command to Figma via WebSocket.
- * @param command - The command to send
- * @param params - Additional parameters for the command
- * @param timeoutMs - Timeout in milliseconds before failing
- * @returns A promise that resolves with the Figma response
+ * Whether the current channel was explicitly chosen via join_channel.
  */
-export function sendCommandToFigma(
+export function isChannelJoinedExplicitly(): boolean {
+  return channelJoinedExplicitly;
+}
+
+/**
+ * Low-level WebSocket send helper that assumes the socket is already open
+ * (and currentChannel is set for non-join commands).
+ */
+function sendRawCommand(
   command: FigmaCommand,
   params: unknown = {},
   timeoutMs: number = 300000
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    // If not connected, try to connect first
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      connectToFigma();
-      reject(new Error("Not connected to Figma. Attempting to connect..."));
+      reject(new Error("Not connected to Figma."));
       return;
     }
 
-    // Check if we need a channel for this command
     const requiresChannel = command !== "join";
     if (requiresChannel && !currentChannel) {
       reject(new Error("Must join a channel before sending commands"));
@@ -444,4 +827,70 @@ export function sendCommandToFigma(
     logger.debug(`Request details: ${JSON.stringify(request)}`);
     ws.send(JSON.stringify(request));
   });
+}
+
+/**
+ * Send a command to Figma via WebSocket.
+ * Automatically ensures the relay is running, connected, and joined to a channel
+ * when only a single Figma plugin is connected.
+ * @param command - The command to send
+ * @param params - Additional parameters for the command
+ * @param timeoutMs - Timeout in milliseconds before failing
+ * @returns A promise that resolves with the Figma response
+ */
+export async function sendCommandToFigma(
+  command: FigmaCommand,
+  params: unknown = {},
+  timeoutMs: number = 300000
+): Promise<unknown> {
+  if (command !== "join" && command !== "ping") {
+    await ensureConnected();
+    if (!currentChannel) {
+      await ensureChannelJoined();
+    }
+  }
+
+  try {
+    return await sendRawCommand(command, params, timeoutMs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      command !== "join" &&
+      command !== "ping" &&
+      !channelJoinedExplicitly &&
+      /No Figma plugin connected/i.test(message)
+    ) {
+      logger.info("Plugin disconnected from auto-joined channel; attempting to re-detect active plugin channel once...");
+      currentChannel = null;
+      await ensureChannelJoined();
+      return await sendRawCommand(command, params, timeoutMs);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Internal helper used by unit tests to reset module connection state.
+ */
+export function __resetConnectionStateForTests(options?: {
+  mockWs?: any;
+  currentChannel?: string | null;
+  lastJoinedChannel?: string | null;
+  channelJoinedExplicitly?: boolean;
+}): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  for (const [id, request] of pendingRequests.entries()) {
+    clearTimeout(request.timeout);
+    pendingRequests.delete(id);
+  }
+  ws = options && "mockWs" in options ? options.mockWs : null;
+  currentChannel = options && "currentChannel" in options ? (options.currentChannel ?? null) : null;
+  lastJoinedChannel = options && "lastJoinedChannel" in options ? (options.lastJoinedChannel ?? null) : null;
+  channelJoinedExplicitly = options && "channelJoinedExplicitly" in options ? Boolean(options.channelJoinedExplicitly) : false;
+  relayStartPromise = null;
+  connectPromise = null;
+  autoJoinPromise = null;
 }

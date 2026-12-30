@@ -20,7 +20,7 @@ This guide covers all installation and configuration methods for different Agent
 
 ---
 
-## 1. Install and Start the WebSocket Server (Required)
+## 1. Install and Start the WebSocket Server
 
 Clone this fork, install dependencies, and build:
 
@@ -36,28 +36,32 @@ bun run build:win
 bun run build
 ```
 
-Then start the relay server on port `3055`:
+### Auto-Relay (Automatic — Default)
 
-### Option A: Windows System Tray Launcher (Recommended on Windows)
+Once your AI client is configured (Step 3), you do **not** need to start the relay manually:
+- On **AI client startup** or the **first Figma tool call**, the MCP server checks `http://localhost:3055/status` and starts the relay automatically if it isn't running.
+- On **Windows**, it automatically spawns the hidden System Tray controller (`launcher/talk-to-figma-tray.ps1`).
+- On **macOS / Linux**, it starts `dist/socket.js` headless in the background with a 5-minute idle auto-shutdown.
 
-1. Generate the shortcut once from the repo root:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\launcher\create-shortcut.ps1
-   ```
-   *(Optional: pass `-OutputDir "$env:USERPROFILE\Desktop"` to place it on your Desktop.)*
-2. Double-click **`Talk to Figma Relay.lnk`** (or `launcher\launch-talk-to-figma.vbs`) to start the relay hidden with a system tray icon.
+| Env variable | Default | Purpose |
+|--------------|---------|---------|
+| `FIGMA_MCP_AUTO_RELAY` | `true` | Set to `false` to disable auto-spawning the relay. |
+| `FIGMA_MCP_TRAY` | `true` *(Windows)* | Set to `false` to run headless without the Windows tray icon. |
+| `FIGMA_MCP_RELAY_IDLE_MS` | `300000` headless / `0` tray | Auto-shutdown idle timeout in milliseconds (`0` disables). |
 
-See [launcher/README.md](launcher/README.md) for tray controls, status indicators, and log locations.
+### Manual Start / Stop (Optional)
 
-### Option B: Terminal / Command Line
+- **Windows System Tray Shortcut:** Run `powershell -ExecutionPolicy Bypass -File .\launcher\create-shortcut.ps1` once, then double-click `Talk to Figma Relay.lnk`. See [launcher/README.md](launcher/README.md).
+- **macOS / Linux / Git Bash:** Use `./launcher/relay.sh {start|stop|restart|status|open|logs}`, double-click `launcher/Talk to Figma Relay.command` on macOS, or run `bash ./launcher/create-linux-shortcut.sh` on Linux for an app-menu shortcut.
+- **Stop relay anytime:** Run `bun run socket:stop`, right-click the tray icon → **Quit (Stop Relay)**, click **Stop Relay** in the Figma plugin's Settings, or click **Stop Relay** in the browser dashboard.
 
-```bash
-bun run socket
-# or in Bash / Git Bash:
-./launcher/run-talk-to-figma.sh
-```
+### Live Status Dashboard
 
-*Verify the server is running at: `http://localhost:3055/status`*
+![AI Talk to Figma Relay Status Dashboard](images/relay-status-dashboard.jpg)
+
+Open **`http://localhost:3055/status`** in a browser for the Figma UI3–styled dashboard (live file thumbnails, AI agent brand icons, queue/traffic inspector, Dark/Light toggle, and Stop Relay). API/CLI callers and `http://localhost:3055/status?format=json` continue receiving minimal JSON.
+
+> **Platform support:** Primarily tested on Windows. macOS and Linux are supported via Bun/Bash (`.gitattributes` enforces LF line endings for `*.sh` and `*.command`) and use headless auto-relay + the browser dashboard.
 
 ---
 
@@ -105,18 +109,34 @@ Docker is especially useful for:
 ## 2. Setup Figma Plugin
 
 1. In Figma Desktop: **Menu → Plugins → Development → Import plugin from manifest...**
-2. Navigate to the folder where you ran the command in Step 1.
-3. Select `src/claude_mcp_plugin/manifest.json`.
-4. Open the plugin.
+2. Navigate to the folder where you cloned the repository.
+3. Select `src/claude_mcp_plugin/manifest.json` (do **not** select the root `manifest.json` — that is for Claude Desktop `.dxt`).
+4. Open the **AI Talk to Figma** plugin — click the **`● Live`** status pill anytime to open the dashboard, or the gear icon for port settings, **`Auto | Light | Dark`** theme, and **`Stop Relay`**.
 
 
 ---
 
 ## 3. Configure your Agentic Tool
 
-Once the server is running, you need to tell your AI tool how to find the MCP tools.
+Once built, point your AI tool to this fork's MCP server.
 
-> **Using this fork's new tools?** The `npx` examples below install the upstream published package. To enable this fork's **Batch**, **Motion**, **Code & Spec**, and **Tool Profile** features, point your MCP client at your local build instead:
+### Quickest: One-Command Setup CLI
+
+```bash
+bun run setup:mcp
+```
+
+Automatically detects and configures:
+- **Claude Desktop**
+- **Cursor**
+- **Antigravity** (`~/.gemini/antigravity/mcp_config.json`)
+- **Antigravity CLI** (`~/.gemini/config/mcp_config.json`)
+- **Windsurf**
+- **VS Code (GitHub Copilot)**
+
+It backs up existing configs to `.bak`, lets you pick a `FIGMA_MCP_PROFILE`, prints the exact `claude mcp add` command for **Claude Code**, displays the Figma `manifest.json` path, and optionally creates the Windows tray shortcut.
+
+> **Using this fork's new tools?** The `npx` examples below install the upstream published package. To enable this fork's **Batch**, **Motion**, **Code & Spec**, **Auto-Relay**, **Auto-Join**, `list_channels`, and **Tool Profile** features, use `bun run setup:mcp` or point your MCP client at your local build:
 >
 > ```json
 > {

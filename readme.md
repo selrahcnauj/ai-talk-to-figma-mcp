@@ -68,7 +68,7 @@ Generate production-ready code directly from designs:
   - [Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev)
   - [Roo Code](https://marketplace.visualstudio.com/items?itemName=RooVeterinaryInc.roo-cline)
 
-### Step 1: Install and start the WebSocket relay
+### Step 1: Clone and build (relay auto-starts!)
 
 *Enables the Agent to send commands to Figma.*
 
@@ -86,19 +86,10 @@ bun run build:win
 bun run build
 ```
 
-Then start the relay server on port `3055` using either option:
-
-- **Windows System Tray Launcher (recommended on Windows):**
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File .\launcher\create-shortcut.ps1
-  ```
-  Double-click `Talk to Figma Relay.lnk` (or `launcher\launch-talk-to-figma.vbs`) to run the relay hidden with a system tray icon. See [Relay Launcher Guide](launcher/README.md) for tray controls, logs, and Desktop shortcut options.
-- **Terminal (any OS):**
-  ```bash
-  bun run socket
-  # or in Bash / Git Bash:
-  ./launcher/run-talk-to-figma.sh
-  ```
+You do **not** need to start the relay server manually anymore — your AI client's MCP server **auto-starts it on port `3055`**:
+- **Windows:** automatically launches the hidden System Tray icon (set `FIGMA_MCP_TRAY=false` for headless mode).
+- **macOS / Linux:** runs headless in the background with a 5-minute idle auto-shutdown (`FIGMA_MCP_RELAY_IDLE_MS`).
+- **Manual controls (optional):** start with `bun run socket` (or `./launcher/relay.sh start` / `Talk to Figma Relay.command` on macOS / `create-linux-shortcut.sh` on Linux), stop anytime with `bun run socket:stop`, tray **Quit (Stop Relay)**, or **Stop Relay** in the browser dashboard at `http://localhost:3055/status`. See [Relay Launcher Guide](launcher/README.md) for details.
 
 ### Step 2: Install the plugin in Figma
 
@@ -110,9 +101,19 @@ In Figma Desktop go to Menu → Plugins → Development → Import plugin from m
 
 *Enables the agent to use the MCP's read and modify tools.*
 
-#### Claude Desktop
+#### One-Command Setup CLI (Recommended)
 
-Download [claude-talk-to-figma-mcp.dxt](https://github.com/arinspunk/claude-talk-to-figma-mcp/releases) (from Assets section of the latest release) and double-click. Claude configures itself automatically.
+Run the interactive installer to auto-detect and configure your AI clients (Claude Desktop, Cursor, Antigravity, Antigravity CLI, Windsurf, and VS Code):
+
+```bash
+bun run setup:mcp
+```
+
+It backs up existing configs to `.bak`, lets you choose a `FIGMA_MCP_PROFILE` (`full`, `design`, or `slim`), prints the Claude Code CLI command & Figma `manifest.json` path, and optionally creates a Windows tray shortcut.
+
+#### Manual setup: Claude Desktop
+
+Download [claude-talk-to-figma-mcp.dxt](https://github.com/arinspunk/claude-talk-to-figma-mcp/releases) (from Assets section of the latest release) and double-click. Claude configures itself automatically *(upstream build — use `bun run setup:mcp` for this fork's new tools)*.
 
 #### Cursor
 
@@ -142,19 +143,36 @@ For other tools (Claude Code, Windsurf, VS Code + GitHub Copilot, Cline, Roo Cod
 
 ### Step 4: Start working
 
-1. Open the plugin in Figma
-2. Copy the channel ID (bold code inside the green box)
-3. Type in the chat: `Connect to Figma, channel {your-ID}`
+1. Open the **AI Talk to Figma** plugin in Figma (it connects automatically to `ws://localhost:3055` and displays `Auto-join ready`).
+   - Click the **`● Live`** status pill in the plugin header anytime to open the live dashboard.
+   - Open **Settings** (gear icon) for port config, **`Auto | Light | Dark`** theme, and **`Stop Relay`**.
+2. Prompt your AI directly — **no channel ID copy-paste needed** when 1 Figma file is open! The MCP server auto-starts the relay and **auto-joins** the single active plugin channel.
+3. **Multiple Figma files open?** Ask your AI to list open files (`list_channels`) — it shows each file's document name and channel ID so you can pick or switch files with `join_channel`.
 
 ✅ Ready to design with AI!
 
+### Live Status Dashboard
+
+![AI Talk to Figma Relay Status Dashboard](images/relay-status-dashboard.jpg)
+
+Open **`http://localhost:3055/status`** in your browser for a Figma UI3–styled live dashboard featuring:
+- Connected Figma files with **live PNG file thumbnails** (auto-refreshed on page switch, only sent for browsers — default JSON stays minimal)
+- **AI agent brand icons** for every connected session
+- Real-time queue/traffic inspector, Dark/Light theme toggle, and a **Stop Relay** button
+- Minimal raw JSON available at `http://localhost:3055/status?format=json`
+
 ## Subsequent work sessions
 
-To use the MCP again in day-to-day work, you don't need to repeat the entire process:
+In day-to-day work, just open Figma + the plugin and start prompting your AI:
 
-1. **Start the relay**: On Windows, double-click `Talk to Figma Relay.lnk` (or `launcher\launch-talk-to-figma.vbs`). On any OS, you can also run `bun run socket` (or `./launcher/run-talk-to-figma.sh`) inside the repo folder.
-2. **Open the plugin in Figma**: You'll find it in your recent plugins list.
-3. **Connect the AI**: Copy the channel ID and tell your agent: `Connect to Figma, channel {your-ID}`.
+1. **Auto-Relay** starts the relay automatically on `:3055` (with the tray icon on Windows, headless on macOS/Linux).
+2. **Auto-Join** connects automatically when 1 Figma file is open (or use `list_channels` / `join_channel` when multiple files are open).
+3. **Stop anytime** with `bun run socket:stop`, right-clicking the tray icon → **Quit (Stop Relay)**, or clicking **Stop Relay** in `http://localhost:3055/status`.
+
+## 💻 Platform support
+
+- **Windows:** Fully tested (includes auto-launched System Tray monitor).
+- **macOS & Linux:** Supported via Bun and Bash (`./launcher/relay.sh`, macOS `Talk to Figma Relay.command`, Linux `create-linux-shortcut.sh`; `.gitattributes` enforces LF line endings for `*.sh` and `*.command`), using headless auto-relay + the browser dashboard at `http://localhost:3055/status`. *(Primarily tested on Windows — issues and feedback from macOS/Linux users are welcome!)*
 
 ## 🤖 Multi-Agent & Parallel execution
 

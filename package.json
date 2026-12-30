@@ -22,7 +22,9 @@
   "scripts": {
     "start": "bun run dist/talk_to_figma_mcp/server.js",
     "socket": "bun run dist/socket.js",
+    "socket:stop": "bun -e \"fetch('http://localhost:3055/shutdown',{method:'POST'}).then(async r=>console.log(await r.text())).catch(()=>console.log('Relay is not running.'))\"",
     "setup": "./scripts/setup.sh",
+    "setup:mcp": "bun scripts/setup-cli.js",
     "build": "tsup && chmod +x dist/talk_to_figma_mcp/server.js dist/socket.js",
     "build:win": "tsup",
     "build:watch": "tsup --watch",

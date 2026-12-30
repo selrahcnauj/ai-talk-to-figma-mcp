@@ -62,8 +62,54 @@ function sendProgressUpdate(commandId, commandType, status, progress, totalItems
   return update;
 }
 
+// Helper: capture a compact PNG thumbnail (360px wide) for the relay status dashboard
+async function captureFileThumbnailBase64() {
+  try {
+    var targetNode = null;
+    if (typeof figma.getFileThumbnailNodeAsync === "function") {
+      try {
+        targetNode = await figma.getFileThumbnailNodeAsync();
+      } catch (e) {}
+    }
+    if (!targetNode && figma.currentPage && Array.isArray(figma.currentPage.children) && figma.currentPage.children.length > 0) {
+      var preferredTypes = { FRAME: true, COMPONENT: true, COMPONENT_SET: true, SECTION: true };
+      targetNode = figma.currentPage.children.find(function (child) {
+        return child && child.visible !== false && preferredTypes[child.type];
+      }) || figma.currentPage;
+    }
+    if (!targetNode || typeof targetNode.exportAsync !== "function") {
+      return null;
+    }
+    var bytes = await targetNode.exportAsync({
+      format: "PNG",
+      constraint: { type: "WIDTH", value: 360 },
+    });
+    if (!bytes || bytes.length === 0) return null;
+    return figma.base64Encode(bytes);
+  } catch (e) {
+    return null;
+  }
+}
+
 // Show UI
 figma.showUI(__html__, { width: 300, height: 216, themeColors: true });
+
+// Refresh dashboard thumbnail automatically when switching pages (debounced)
+var _thumbDebounceTimer = null;
+figma.on("currentpagechange", function () {
+  if (_thumbDebounceTimer) clearTimeout(_thumbDebounceTimer);
+  _thumbDebounceTimer = setTimeout(async function () {
+    _thumbDebounceTimer = null;
+    try {
+      var thumbB64 = await captureFileThumbnailBase64();
+      figma.ui.postMessage({
+        type: "file-thumbnail",
+        documentName: (figma.root && figma.root.name) ? figma.root.name : "",
+        thumbnailBase64: thumbB64,
+      });
+    } catch (e) {}
+  }, 1200);
+});
 
 // Plugin commands from UI
 figma.ui.onmessage = async (msg) => {
@@ -82,6 +128,7 @@ figma.ui.onmessage = async (msg) => {
       }
       figma.ui.postMessage({
         type: "settings-loaded",
+        documentName: (figma.root && figma.root.name) ? figma.root.name : "",
         settings: {
           serverPort: state.serverPort,
           theme: state.theme,
@@ -95,6 +142,22 @@ figma.ui.onmessage = async (msg) => {
     case "update-settings":
       updateSettings(msg);
       break;
+    case "open-external": {
+      const targetUrl = typeof msg.url === "string" ? msg.url.trim() : "";
+      if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(targetUrl) && typeof figma.openExternal === "function") {
+        figma.openExternal(targetUrl);
+      }
+      break;
+    }
+    case "request-thumbnail": {
+      const thumbB64 = await captureFileThumbnailBase64();
+      figma.ui.postMessage({
+        type: "file-thumbnail",
+        documentName: (figma.root && figma.root.name) ? figma.root.name : "",
+        thumbnailBase64: thumbB64,
+      });
+      break;
+    }
     case "notify":
       figma.notify(msg.message);
       break;
