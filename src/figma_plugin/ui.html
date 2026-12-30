@@ -195,6 +195,7 @@
       }
 
       .icon-btn {
+        position: relative;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -224,6 +225,31 @@
         width: 20px;
         height: 20px;
         border-radius: 5px;
+      }
+
+      .icon-btn.has-update::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--brand);
+        box-shadow: 0 0 0 1.5px var(--bg);
+      }
+
+      .btn-update-link {
+        width: 100%;
+        height: 26px;
+        font-size: 10px;
+        background: rgba(13, 153, 255, 0.14);
+        border: 1px solid rgba(13, 153, 255, 0.35);
+        color: var(--brand);
+      }
+
+      .btn-update-link:hover {
+        background: rgba(13, 153, 255, 0.22);
       }
 
       button:focus-visible,
@@ -532,6 +558,14 @@
       }
 
       /* ── Collapsed Single-Bar Mode (300 × 44px) ──────────────────────── */
+      .mini-agents {
+        display: none;
+        align-items: center;
+        flex-shrink: 0;
+        margin-right: 2px;
+        cursor: default;
+      }
+
       .mini-channel {
         display: none;
         align-items: center;
@@ -576,6 +610,8 @@
 
       body.is-collapsed .mcp-header {
         height: 44px;
+        padding: 0 8px 0 10px;
+        gap: 6px;
         border-bottom: 0;
       }
 
@@ -584,6 +620,10 @@
       body.is-collapsed #btn-stats,
       body.is-collapsed #btn-settings {
         display: none !important;
+      }
+
+      body.is-collapsed .mini-agents {
+        display: inline-flex;
       }
 
       body.is-collapsed .mini-channel {
@@ -975,10 +1015,12 @@
       <header class="mcp-header">
         <div class="mcp-brand">
           <svg class="mcp-logo" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5" fill="currentColor" />
-            <rect x="9" y="1.5" width="5.5" height="5.5" rx="2.75" fill="currentColor" opacity="0.7" />
-            <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" fill="currentColor" opacity="0.7" />
-            <path d="M9 11.75h5.5M11.75 9v5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <path
+              d="M8 2.1c.45 0 .82.31.93.75l.63 2.52a2.2 2.2 0 0 0 1.07 1.07l2.52.63c.44.11.75.48.75.93s-.31.82-.75.93l-2.52.63a2.2 2.2 0 0 0-1.07 1.07l-.63 2.52c-.11.44-.48.75-.93.75s-.82-.31-.93-.75l-.63-2.52a2.2 2.2 0 0 0-1.07-1.07l-2.52-.63C2.41 8.82 2.1 8.45 2.1 8s.31-.82.75-.93l2.52-.63a2.2 2.2 0 0 0 1.07-1.07l.63-2.52C7.18 2.41 7.55 2.1 8 2.1Z"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
           </svg>
           <span class="mcp-title">AI Talk to Figma</span>
           <button id="status-pill" class="mcp-pill" type="button" data-state="disconnected" title="Open live status dashboard">
@@ -1005,6 +1047,7 @@
               <circle cx="8" cy="8" r="1.9" stroke="currentColor" stroke-width="1.3" />
             </svg>
           </button>
+          <span id="mini-agents" class="mini-agents agent-icons hidden" title=""></span>
           <button id="btn-mini-channel" class="mini-channel" type="button" title="Click to copy channel" disabled>—</button>
           <button id="btn-collapse" class="icon-btn" type="button" title="Collapse window" aria-label="Collapse window">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -1080,7 +1123,7 @@
         <!-- Inline Settings View -->
         <div id="view-settings" class="card-view hidden">
           <div class="card-top">
-            <span class="card-label">Settings</span>
+            <span id="settings-title" class="card-label">Settings</span>
             <button id="btn-close-settings" class="icon-btn icon-btn--sm" type="button" title="Back to channel" aria-label="Close settings">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -1106,6 +1149,7 @@
             <button id="btn-open-dashboard" class="btn btn-secondary" type="button">Open Dashboard ↗</button>
             <button id="btn-stop-relay" class="btn btn-danger-ghost" type="button">Stop Relay</button>
           </div>
+          <button id="btn-update-link" class="btn btn-update-link hidden" type="button">Update available ↗</button>
         </div>
       </section>
 
@@ -1167,6 +1211,8 @@
             settingsLoaded: false,
             pendingAutoConnect: false,
             connectedAgents: [],
+            updateInfo: null,
+            serverVersion: null,
           };
 
           this.ui = {
@@ -1176,6 +1222,8 @@
             btnSettings: document.getElementById("btn-settings"),
             btnOpenDashboard: document.getElementById("btn-open-dashboard"),
             btnStopRelay: document.getElementById("btn-stop-relay"),
+            btnUpdateLink: document.getElementById("btn-update-link"),
+            settingsTitle: document.getElementById("settings-title"),
             channelLabel: document.querySelector("#view-channel .card-label"),
             btnCloseSettings: document.getElementById("btn-close-settings"),
             btnCloseStats: document.getElementById("btn-close-stats"),
@@ -1187,6 +1235,7 @@
             btnThemeAuto: document.getElementById("btn-theme-auto"),
             btnThemeLight: document.getElementById("btn-theme-light"),
             btnThemeDark: document.getElementById("btn-theme-dark"),
+            miniAgents: document.getElementById("mini-agents"),
             btnMiniChannel: document.getElementById("btn-mini-channel"),
             btnCollapse: document.getElementById("btn-collapse"),
             viewChannel: document.getElementById("view-channel"),
@@ -1233,6 +1282,14 @@
           this.ui.statusPill.addEventListener("click", () => this.openDashboard());
           this.ui.btnOpenDashboard.addEventListener("click", () => this.openDashboard());
           this.ui.btnStopRelay.addEventListener("click", () => this.stopRelay());
+          this.ui.btnUpdateLink.addEventListener("click", () => {
+            if (this.state.updateInfo && this.state.updateInfo.releaseUrl) {
+              parent.postMessage(
+                { pluginMessage: { type: "open-external", url: this.state.updateInfo.releaseUrl } },
+                "*"
+              );
+            }
+          });
           this.ui.btnStats.addEventListener("click", () => {
             this.setCardView(this.state.activeCardView === "stats" ? "channel" : "stats");
           });
@@ -1282,12 +1339,13 @@
         }
 
         syncWindowHeight() {
+          const hasUpdate = Boolean(this.state.updateInfo && this.state.updateInfo.releaseUrl);
           const height = this.state.collapsed
             ? 44
             : this.state.activeCardView === "stats"
             ? 288
             : this.state.activeCardView === "settings"
-            ? 240
+            ? (hasUpdate ? 268 : 240)
             : 216;
           parent.postMessage(
             {
@@ -1789,7 +1847,27 @@
                 const data = JSON.parse(event.data);
                 debugLog("Received message:", data);
 
+                if (data.type === "update_available") {
+                  this.state.updateInfo = data;
+                  if (data.latestVersion && data.releaseUrl) {
+                    this.ui.btnSettings.classList.add("has-update");
+                    this.ui.btnSettings.title = `Settings (Update available: ${data.latestVersion})`;
+                    this.ui.btnUpdateLink.textContent = `Update available · ${data.latestVersion} ↗`;
+                    this.ui.btnUpdateLink.classList.remove("hidden");
+                    if (this.state.activeCardView === "settings") {
+                      this.syncWindowHeight();
+                    }
+                  }
+                  return;
+                }
+
                 if (data.type === "system") {
+                  if (data.version) {
+                    this.state.serverVersion = String(data.version).replace(/^v/i, "");
+                    if (this.ui.settingsTitle) {
+                      this.ui.settingsTitle.textContent = `Settings · v${this.state.serverVersion}`;
+                    }
+                  }
                   if (data.message && data.message.result) {
                     this.state.connected = true;
                     this.state.connecting = false;
@@ -2360,11 +2438,17 @@
 
         renderAgentPresence() {
           const el = this.ui.agentPresence;
+          const miniEl = this.ui.miniAgents;
           if (!el) return;
 
           if (!this.state.connected) {
             el.classList.add("hidden");
             el.innerHTML = "";
+            if (miniEl) {
+              miniEl.classList.add("hidden");
+              miniEl.innerHTML = "";
+              miniEl.title = "";
+            }
             return;
           }
 
@@ -2375,6 +2459,11 @@
             el.classList.add("is-empty");
             el.innerHTML = '<span class="agent-presence-label">Auto-join ready</span>';
             el.title = "Auto-join ready — prompt your AI directly, or copy channel for multi-file";
+            if (miniEl) {
+              miniEl.classList.add("hidden");
+              miniEl.innerHTML = "";
+              miniEl.title = "";
+            }
             return;
           }
 
@@ -2429,6 +2518,21 @@
           el.innerHTML = "";
           el.appendChild(iconsWrap);
           el.appendChild(labelEl);
+
+          if (miniEl) {
+            miniEl.innerHTML = "";
+            for (const item of uniqueTypes.slice(0, 3)) {
+              const spec = this.getAgentBadgeSpec(item.id);
+              const badge = document.createElement("span");
+              badge.className = "agent-icon-badge";
+              badge.style.background = spec.bg;
+              badge.style.color = spec.color;
+              badge.innerHTML = spec.svg;
+              miniEl.appendChild(badge);
+            }
+            miniEl.title = el.title;
+            miniEl.classList.remove("hidden");
+          }
         }
 
         generateChannelName() {

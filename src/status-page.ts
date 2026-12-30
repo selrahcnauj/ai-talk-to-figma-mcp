@@ -160,6 +160,25 @@ export function renderStatusPage(port: number): string {
       letter-spacing: -0.01em;
     }
 
+    .update-pill {
+      display: none;
+      align-items: center;
+      height: 18px;
+      padding: 0 7px;
+      border-radius: 999px;
+      background: var(--brand-tint);
+      color: var(--brand);
+      font-size: 10px;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 120ms ease;
+    }
+    .update-pill:hover {
+      background: rgba(13, 153, 255, 0.24);
+    }
+
     .panel-scroll {
       flex: 1;
       overflow-y: auto;
@@ -862,12 +881,8 @@ export function renderStatusPage(port: number): string {
       <div class="panel-header">
         <div class="brand">
           <span class="brand-icon" aria-hidden="true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 5.5A3.5 3.5 0 0 1 8.5 2H12v7H8.5A3.5 3.5 0 0 1 5 5.5z"/>
-              <path d="M12 2h3.5a3.5 3.5 0 1 1 0 7H12V2z"/>
-              <path d="M12 12.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 1 1-7 0z"/>
-              <path d="M5 19.5A3.5 3.5 0 0 1 8.5 16H12v3.5a3.5 3.5 0 1 1-7 0z"/>
-              <path d="M5 12.5A3.5 3.5 0 0 1 8.5 9H12v7H8.5A3.5 3.5 0 0 1 5 12.5z"/>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+              <path d="M8 2.1c.45 0 .82.31.93.75l.63 2.52a2.2 2.2 0 0 0 1.07 1.07l2.52.63c.44.11.75.48.75.93s-.31.82-.75.93l-2.52.63a2.2 2.2 0 0 0-1.07 1.07l-.63 2.52c-.11.44-.48.75-.93.75s-.82-.31-.93-.75l-.63-2.52a2.2 2.2 0 0 0-1.07-1.07l-2.52-.63C2.41 8.82 2.1 8.45 2.1 8s.31-.82.75-.93l2.52-.63a2.2 2.2 0 0 0 1.07-1.07l.63-2.52C7.18 2.41 7.55 2.1 8 2.1Z"/>
             </svg>
           </span>
           <span class="brand-title">Talk to Figma Relay</span>
@@ -949,12 +964,17 @@ export function renderStatusPage(port: number): string {
     <aside class="panel">
       <div class="panel-header">
         <span class="panel-title">Relay Inspector</span>
-        <span class="mono" style="font-size:10px;color:var(--text-tertiary)" id="inspector-port">:${safePort}</span>
+        <span style="display:inline-flex;align-items:center;gap:6px">
+          <a id="update-pill" class="update-pill" target="_blank" rel="noopener"></a>
+          <span class="mono" style="font-size:10px;color:var(--text-tertiary)" id="inspector-port">:${safePort}</span>
+        </span>
       </div>
       <div class="panel-scroll" style="padding:0">
         <div class="inspector-section">
           <div class="inspector-heading">Server</div>
           <div class="prop-grid">
+            <span class="prop-label">Version</span>
+            <div class="prop-well mono tabular" id="prop-version">—</div>
             <span class="prop-label">Port</span>
             <div class="prop-well mono tabular" id="prop-port">${safePort}</div>
             <span class="prop-label">PID</span>
@@ -1508,6 +1528,20 @@ export function renderStatusPage(port: number): string {
         el("kpi-messages-sub").textContent = (stats.messagesReceived || 0) + " in · " + (stats.messagesSent || 0) + " out · " + (stats.errors || 0) + " err";
 
         el("inspector-port").textContent = ":" + port;
+        const ver = data.version || (data.update && data.update.currentVersion) || "";
+        el("prop-version").textContent = ver ? "v" + String(ver).replace(/^v/i, "") : "—";
+
+        const updatePill = el("update-pill");
+        if (updatePill) {
+          if (data.update && data.update.hasUpdate && data.update.releaseUrl && data.update.latestVersion) {
+            updatePill.textContent = "↑ " + data.update.latestVersion;
+            updatePill.href = data.update.releaseUrl;
+            updatePill.title = "Update available: v" + (data.update.currentVersion || "") + " → " + data.update.latestVersion;
+            updatePill.style.display = "inline-flex";
+          } else {
+            updatePill.style.display = "none";
+          }
+        }
         el("prop-port").textContent = String(port);
         el("prop-pid").textContent = data.pid ? String(data.pid) : "—";
         el("prop-uptime").textContent = formatUptime(data.uptime);

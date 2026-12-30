@@ -144,7 +144,9 @@ figma.ui.onmessage = async (msg) => {
       break;
     case "open-external": {
       const targetUrl = typeof msg.url === "string" ? msg.url.trim() : "";
-      if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(targetUrl) && typeof figma.openExternal === "function") {
+      const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(targetUrl);
+      const isRelease = /^https:\/\/github\.com\/selrahcnauj\/ai-talk-to-figma-mcp\/releases(\/|$)/i.test(targetUrl);
+      if ((isLocal || isRelease) && typeof figma.openExternal === "function") {
         figma.openExternal(targetUrl);
       }
       break;

@@ -33,7 +33,7 @@ Generate production-ready code directly from designs:
 - **Code with design tokens** - Keep design and development in sync
 - **Reduce handoff friction** - Fewer back-and-forth iterations with the design team
 
-> **Key advantage**: Unlike [Figma's official MCP](https://www.figma.com/mcp-catalog/) which requires a Dev Mode license, this MCP **works with any Figma account** (even free ones).
+> **Key advantage**: Unlike [Figma's official MCP](https://www.figma.com/mcp-catalog/) which requires a Dev Mode license, this MCP **works with any Figma account** (even free ones) — see the [full comparison](#-ai-talk-to-figma-mcp-vs-figma-official-mcp) below.
 
 ## 💡 Real-world use cases
 
@@ -95,7 +95,7 @@ You don't need to keep a terminal window open — once set up, the connection st
 
 *Enables Figma to receive commands from the agent and return responses.*
 
-In Figma Desktop go to Menu → Plugins → Development → Import plugin from manifest → inside the folder where you installed the MCP, select `src/claude_mcp_plugin/manifest.json`
+In Figma Desktop go to Menu → Plugins → Development → Import plugin from manifest → inside the folder where you installed the MCP, select `src/figma_plugin/manifest.json`
 
 ### Step 3: Configure your Agentic Tool
 
@@ -113,7 +113,7 @@ It backs up existing configs to `.bak`, lets you choose a `FIGMA_MCP_PROFILE` (`
 
 #### Manual setup: Claude Desktop
 
-Download [claude-talk-to-figma-mcp.dxt](https://github.com/arinspunk/claude-talk-to-figma-mcp/releases) (from Assets section of the latest release) and double-click. Claude configures itself automatically *(upstream build — use `bun run setup:mcp` for this fork's new tools)*.
+Download [ai-talk-to-figma-mcp.dxt](https://github.com/selrahcnauj/ai-talk-to-figma-mcp/releases) (from Assets section of the latest release) and double-click. Claude configures itself automatically.
 
 #### Cursor
 
@@ -214,6 +214,45 @@ If you prefer Docker or need to run the WebSocket server in a team environment, 
 - Add code blocks, Markdown specs, Dev Mode links, and visual spec cards right beside your designs
 
 See [complete command list](COMMANDS.md).
+
+## ⚖️ AI Talk to Figma MCP vs. Figma Official MCP
+
+Both MCPs connect AI assistants to Figma, but they work differently and excel at different jobs. **AI Talk to Figma** runs inside your live Figma Desktop canvas via the Plugin API, while **Figma's official MCP** (Remote & Desktop) connects directly to Figma's native platform APIs.
+
+| Feature | AI Talk to Figma MCP | Figma Official Remote MCP | Figma Official Desktop MCP |
+| --- | --- | --- | --- |
+| **Figma plan required** | Any plan (including Free) | Figma account + OAuth (paid/Dev Mode seat for some features) | Dev Mode license required |
+| **Direct canvas editing** | Full, granular live editing (frames, auto-layout, text, colors, components, variables, styles, prototyping) | High-level generation / HTML import (`generate_figma_design`, `html_to_figma`) & scripted edits | Read-only |
+| **Bulk & multi-step edits** | Built-in batch tools (build screens, bulk-edit/clone/delete hundreds of layers in one step) | Not focused on granular bulk canvas edits | Not supported |
+| **Native Code Layers (`CODE_INSTANCE`)** | Not possible via Figma's Plugin API | Supported (`send_code_to_figma`) | Not supported |
+| **Code Connect, comments, branches & libraries** | Not available via Plugin API | Supported natively | Partial read (Dev Mode context) |
+| **Requires Figma plugin open** | Yes (runs locally inside your open Figma file) | No (cloud API by file URL) | No (local Figma Desktop Dev Mode) |
+| **Multi-agent & live visibility** | Built-in parallel agent queue, live status dashboard with file previews, token usage tracking, and tool profiles | Standard remote MCP | Standard local MCP |
+
+### Why choose AI Talk to Figma MCP
+
+- **Works on any Figma plan** — no Dev Mode seat required.
+- **True hands-on design editing** — directly creates, styles, reorganizes, and updates layers in your live Figma canvas with fine-grained control.
+- **Fast bulk workflows** — build entire screens or update hundreds of layers in one step instead of slow one-by-one edits.
+- **Built for real-time AI workflows** — runs locally with automatic startup, multi-file switching, safe parallel multi-agent editing, a live browser dashboard, and token usage tracking.
+- **Extra creative & handoff tools** — motion/spring animations, JSX-to-Figma conversion, and on-canvas spec cards.
+
+### Which MCP should you use?
+
+| Scenario | Best MCP |
+| --- | --- |
+| Designing, prototyping, or restructuring layouts live in Figma | **AI Talk to Figma MCP** |
+| Bulk rebranding, accessibility/contrast fixes, or mass text/style updates | **AI Talk to Figma MCP** |
+| Designing on a Free Figma account (no Dev Mode seat) | **AI Talk to Figma MCP** |
+| Running multiple AI agents in parallel on the same Figma file | **AI Talk to Figma MCP** |
+| Adding motion/animations, spec cards, or converting JSX into editable Figma layers | **AI Talk to Figma MCP** |
+| Creating or pushing native Figma Code Layers (`CODE_INSTANCE`) | **Figma Official Remote MCP** |
+| Managing Code Connect mappings, file comments, branches, or team library search | **Figma Official Remote MCP** |
+| Reading design context from a Figma URL without opening Figma Desktop / running a plugin | **Figma Official Remote MCP** |
+| Quick read-only Dev Mode inspection of your local Figma Desktop selection (with Dev Mode) | **Figma Official Desktop MCP** |
+| Full end-to-end design + code-layer workflow | **Use both side by side** |
+
+> **Tip:** You don't have to pick just one. Running **AI Talk to Figma MCP** and **Figma's Official Remote MCP** side by side in your AI client's MCP config lets you use each for what it does best—without routing one through the other or slowing down your workflow.
 
 ## 📚 Documentation
 

@@ -113,7 +113,7 @@ async function main() {
 
     // 3. Inform about Figma Plugin
     console.log('\n🔌 Reminder: Ensure the Figma plugin is installed!');
-    console.log(`   Path to manifest: ${path.resolve('src/claude_mcp_plugin/manifest.json')}`);
+    console.log(`   Path to manifest: ${path.resolve('src/figma_plugin/manifest.json')}`);
 
     // 4. Start Socket Server
     console.log('\n🚀 Starting Socket Server...');

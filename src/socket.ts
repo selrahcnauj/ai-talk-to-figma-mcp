@@ -1,5 +1,49 @@
 import { Server, ServerWebSocket } from "bun";
 import { renderStatusPage } from "./status-page";
+import { checkForGithubUpdate, UpdateInfo } from "./utils/update-check";
+import pkg from "../package.json";
+
+const CURRENT_VERSION = (pkg as { version?: string }).version || "0.0.0";
+let updateInfo: UpdateInfo = {
+  currentVersion: CURRENT_VERSION,
+  latestVersion: null,
+  hasUpdate: false,
+  releaseUrl: null,
+  checkedAt: null,
+};
+
+function buildUpdatePayload() {
+  return {
+    type: "update_available",
+    currentVersion: updateInfo.currentVersion,
+    latestVersion: updateInfo.latestVersion,
+    releaseUrl: updateInfo.releaseUrl,
+  };
+}
+
+function broadcastUpdateAvailable(): void {
+  if (!updateInfo.hasUpdate || !updateInfo.latestVersion) return;
+  const payload = JSON.stringify(buildUpdatePayload());
+  for (const client of pluginClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(payload);
+      } catch {}
+    }
+  }
+}
+
+async function refreshUpdateInfo(): Promise<void> {
+  const previousLatest = updateInfo.latestVersion;
+  const next = await checkForGithubUpdate(CURRENT_VERSION);
+  updateInfo = next;
+  if (next.hasUpdate && next.latestVersion) {
+    if (next.latestVersion !== previousLatest) {
+      logger.info(`Update available: v${next.currentVersion} -> ${next.latestVersion} (${next.releaseUrl || ""})`);
+    }
+    broadcastUpdateAvailable();
+  }
+}
 
 function wantsHtml(req: Request, url: URL): boolean {
   if (url.searchParams.get("format") === "json") return false;
@@ -762,6 +806,7 @@ const server = Bun.serve({
       ]);
       return new Response(JSON.stringify({
         status: "running",
+        version: CURRENT_VERSION,
         pid: process.pid,
         port: server.port,
         idleTimeoutMs,
@@ -793,6 +838,7 @@ const server = Bun.serve({
           agentCount: agentClients.size,
           pluginCount: pluginClients.size,
         },
+        ...(includeUiMeta ? { update: updateInfo } : {}),
       }), {
         headers: {
           "Content-Type": "application/json",
@@ -954,6 +1000,7 @@ const server = Bun.serve({
 
             ws.send(JSON.stringify({
               type: "system",
+              version: CURRENT_VERSION,
               message: {
                 id: data.id,
                 result: "Connected to channel: " + channelName,
@@ -970,6 +1017,13 @@ const server = Bun.serve({
 
           // Push updated agent roster to any connected plugins in this channel
           broadcastChannelPresence(channelName);
+
+          // Notify newly joined plugin if a newer GitHub release is available
+          if (data.role === "plugin" && updateInfo.hasUpdate && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify(buildUpdatePayload()));
+            } catch {}
+          }
 
           // Notify other clients in channel
           try {
@@ -1246,6 +1300,14 @@ const server = Bun.serve({
 
 logger.info(`Claude to Figma WebSocket server running on port ${server.port}`);
 logger.info(`Status endpoint available at http://localhost:${server.port}/status`);
+// Non-blocking GitHub release check on startup and every 6 hours
+void refreshUpdateInfo();
+const updateCheckTimer = setInterval(() => {
+  void refreshUpdateInfo();
+}, 6 * 60 * 60 * 1000);
+if (typeof (updateCheckTimer as any).unref === "function") {
+  (updateCheckTimer as any).unref();
+}
 if (idleTimeoutMs > 0) {
   logger.info(`Idle auto-shutdown enabled: ${Math.round(idleTimeoutMs / 1000)}s`);
   const idleCheckTimer = setInterval(() => {

@@ -2,6 +2,7 @@ name: Build and Release DXT Package
 
 on:
   push:
+  workflow_dispatch:
   workflow_run:
     workflows: ["Tests"]
     types:
@@ -15,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'release' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
     
     steps:
     - name: Checkout code
@@ -78,20 +79,20 @@ jobs:
       run: |
         set -e
         echo "📦 Creating DXT package..."
-        dxt pack
+        dxt pack . ai-talk-to-figma-mcp.dxt
         echo "✅ DXT package created successfully"
       
     - name: Get package info
       id: package
       run: |
-        echo "name=$(jq -r '.name' package.json)" >> $GITHUB_OUTPUT
+        echo "name=ai-talk-to-figma-mcp" >> $GITHUB_OUTPUT
         echo "version=$(jq -r '.version' package.json)" >> $GITHUB_OUTPUT
         
     - name: Upload DXT artifact
       uses: actions/upload-artifact@v4
       with:
         name: ${{ steps.package.outputs.name }}-${{ steps.package.outputs.version }}.dxt
-        path: ${{ steps.package.outputs.name }}.dxt
+        path: ai-talk-to-figma-mcp.dxt
         retention-days: 90
         
     - name: Upload to release (on release only)
@@ -100,7 +101,7 @@ jobs:
         set -e
         echo "📦 Uploading DXT package to release..."
         gh release upload ${{ github.event.release.tag_name }} \
-          ${{ steps.package.outputs.name }}.dxt \
+          ai-talk-to-figma-mcp.dxt \
           --clobber
         echo "✅ DXT package uploaded successfully"
       env:

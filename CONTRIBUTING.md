@@ -40,7 +40,7 @@ src/
       text-tools.ts         # Text manipulation
     utils/                  # Shared utilities
     types/                  # TypeScript definitions
-  claude_mcp_plugin/        # Figma plugin
+  figma_plugin/             # Figma plugin
     code.js                 # Plugin implementation
     manifest.json           # Plugin configuration
 ```
@@ -48,8 +48,8 @@ src/
 ## Environment setup
 
 ```bash
-git clone https://github.com/arinspunk/claude-talk-to-figma-mcp.git
-cd claude-talk-to-figma-mcp
+git clone https://github.com/selrahcnauj/ai-talk-to-figma-mcp.git
+cd ai-talk-to-figma-mcp
 bun install
 ```
 
@@ -65,7 +65,7 @@ To generate your own DXT package for distribution:
 npm run build:dxt
 ```
 
-This creates `claude-talk-to-figma-mcp.dxt` in the root directory.
+This creates `ai-talk-to-figma-mcp.dxt` in the root directory.
 
 ## Local development with Claude Desktop
 
