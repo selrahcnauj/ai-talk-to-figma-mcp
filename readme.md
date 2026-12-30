@@ -226,9 +226,9 @@ See [complete command list](COMMANDS.md).
 
 ## 🙏 Credits
 
-Based on [cursor-talk-to-figma-mcp](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) by Sonny Lazuardi. Adapted for Claude Desktop and extended with new tools by [Xúlio Zé](https://github.com/arinspunk).
+This project is based on [claude-talk-to-figma-mcp](https://github.com/arinspunk/claude-talk-to-figma-mcp) by [Xúlio Zé](https://github.com/arinspunk), which in turn builds upon [cursor-talk-to-figma-mcp](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) by Sonny Lazuardi.
 
-If you want to know about all project contributions, you can visit the ["Contributors" chapter of the contribution guide](CONTRIBUTING.md#contributors).
+If you want to know about all upstream contributions, you can visit the ["Contributors" chapter of the contribution guide](CONTRIBUTING.md#contributors).
 
 [MIT License](LICENSE)
 
@@ -236,11 +236,19 @@ If you want to know about all project contributions, you can visit the ["Contrib
 
 ## 📊 Project status
 
-✅ **Stable production** - Tool ready for daily use in design and development teams
+✅ **Ready for daily use** — Actively used with multiple AI assistants on Windows, with cross-platform support for macOS and Linux.
 
-🚀 **Under active development:**
-- Complete support for Figma Variables
-- Enhanced export to Tailwind CSS/SwiftUI
+**What's included in this fork:**
+- Faster bulk edits and full-screen building in fewer steps
+- Built-in animation & motion controls, plus JSX/code handoff and design specs
+- Automatic relay startup and one-file auto-connect (no manual channel IDs)
+- Live browser dashboard with file previews and connected AI visibility
+- One-command setup CLI (`bun run setup:mcp`)
+
+🚀 **Next up:**
+- Community testing and polish for macOS and Linux
+- Broader design-to-code exports (e.g., SwiftUI)
+- Continued polish for multi-file and multi-agent workflows
 
 ### Need something specific?
 
