@@ -17,7 +17,7 @@ bun install && bun run build
 
 ## Windows System Tray Launcher (Auto-started on Windows)
 
-When your AI client starts this fork's MCP server on Windows, **Auto-Relay automatically launches `talk-to-figma-tray.ps1`** in the background (unless `FIGMA_MCP_TRAY=false` is set). A single-instance mutex prevents duplicate tray icons across multiple agents.
+When you use your AI client on Windows, **the System Tray icon opens automatically** so you can monitor and stop the relay anytime — without spawning duplicate icons when using multiple AI assistants (`FIGMA_MCP_TRAY=false` disables it).
 
 Creating a manual shortcut is **optional** (useful if you want to start or monitor the relay before opening an AI client):
 
@@ -42,14 +42,14 @@ Creating a manual shortcut is **optional** (useful if you want to start or monit
   - Amber — starting up
   - Red — stopped (check the log)
 - **Tooltip** — shows connected plugin count and active agent session names
-- **Double-click** — opens the **Figma UI3 live status dashboard** at `http://localhost:3055/status` (live file thumbnails, AI agent brand icons, queue/traffic inspector, Dark/Light toggle, and Stop Relay; raw JSON at `?format=json`)
+- **Double-click** — opens the **live status dashboard** at `http://localhost:3055/status` so you can see open Figma files with live previews, connected AI assistants, activity stats, and stop the relay in one click (raw JSON at `?format=json`)
 
 ![AI Talk to Figma Relay Status Dashboard](../images/relay-status-dashboard.jpg)
 - **Right-click menu**
   - **Open Status Page** — opens `http://localhost:3055/status`
   - **Open Relay Log** — opens `launcher/talk-to-figma-relay.log` in Notepad
-  - **Restart Relay** — cleanly restarts the relay process (including auto-started relays)
-  - **Quit (Stop Relay)** — stops the relay completely via `POST /shutdown` (works for both tray-owned and auto-started relays) and removes the tray icon
+  - **Restart Relay** — cleanly restarts the relay
+  - **Quit (Stop Relay)** — stops the relay completely and removes the tray icon
 
 You can also stop the relay from any terminal:
 
@@ -64,12 +64,12 @@ Logs are written to `launcher/talk-to-figma-relay.log` and `launcher/talk-to-fig
 ### Unified CLI controller (`relay.sh`)
 
 ```bash
-./launcher/relay.sh start     # Start relay in background and verify /status
+./launcher/relay.sh start     # Start relay in background
 ./launcher/relay.sh open      # Open http://localhost:3055/status in browser
-./launcher/relay.sh status    # Print JSON status
-./launcher/relay.sh logs      # Tail relay logs
-./launcher/relay.sh restart   # Cleanly restart relay
-./launcher/relay.sh stop      # Stop relay via POST /shutdown
+./launcher/relay.sh status    # Check relay status
+./launcher/relay.sh logs      # View recent relay logs
+./launcher/relay.sh restart   # Restart relay
+./launcher/relay.sh stop      # Stop relay
 ```
 
 *(For foreground terminal output, you can still run `./launcher/run-talk-to-figma.sh` or `bun run socket`.)*
@@ -87,8 +87,6 @@ bash ./launcher/create-linux-shortcut.sh
 ```
 
 *(Or let `bun run setup:mcp` create it for you.)*
-
-> `.gitattributes` enforces LF line endings on `*.sh` and `*.command` files so these scripts work cleanly on macOS and Linux even when committed from Windows.
 
 ## Files
 

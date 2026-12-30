@@ -86,10 +86,10 @@ bun run build:win
 bun run build
 ```
 
-You do **not** need to start the relay server manually anymore — your AI client's MCP server **auto-starts it on port `3055`**:
-- **Windows:** automatically launches the hidden System Tray icon (set `FIGMA_MCP_TRAY=false` for headless mode).
-- **macOS / Linux:** runs headless in the background with a 5-minute idle auto-shutdown (`FIGMA_MCP_RELAY_IDLE_MS`).
-- **Manual controls (optional):** start with `bun run socket` (or `./launcher/relay.sh start` / `Talk to Figma Relay.command` on macOS / `create-linux-shortcut.sh` on Linux), stop anytime with `bun run socket:stop`, tray **Quit (Stop Relay)**, or **Stop Relay** in the browser dashboard at `http://localhost:3055/status`. See [Relay Launcher Guide](launcher/README.md) for details.
+You don't need to keep a terminal window open — once set up, the connection starts automatically whenever you use your AI:
+- **Windows:** automatically adds a small System Tray icon so you can monitor or stop it anytime (`FIGMA_MCP_TRAY=false` to run silently).
+- **macOS / Linux:** runs quietly in the background and automatically turns off after 5 minutes of inactivity.
+- **Manual controls (optional):** start with `bun run socket` (or `./launcher/relay.sh start` / `Talk to Figma Relay.command` on macOS / `create-linux-shortcut.sh` on Linux), and stop anytime with `bun run socket:stop`, the tray menu, or the dashboard. See [Relay Launcher Guide](launcher/README.md).
 
 ### Step 2: Install the plugin in Figma
 
@@ -143,11 +143,11 @@ For other tools (Claude Code, Windsurf, VS Code + GitHub Copilot, Cline, Roo Cod
 
 ### Step 4: Start working
 
-1. Open the **AI Talk to Figma** plugin in Figma (it connects automatically to `ws://localhost:3055` and displays `Auto-join ready`).
-   - Click the **`● Live`** status pill in the plugin header anytime to open the live dashboard.
-   - Open **Settings** (gear icon) for port config, **`Auto | Light | Dark`** theme, and **`Stop Relay`**.
-2. Prompt your AI directly — **no channel ID copy-paste needed** when 1 Figma file is open! The MCP server auto-starts the relay and **auto-joins** the single active plugin channel.
-3. **Multiple Figma files open?** Ask your AI to list open files (`list_channels`) — it shows each file's document name and channel ID so you can pick or switch files with `join_channel`.
+1. Open the **AI Talk to Figma** plugin in Figma — it connects automatically and shows `Auto-join ready`.
+   - Click the **`● Live`** status pill anytime to open your live dashboard.
+   - Open **Settings** (gear icon) to switch themes (`Auto | Light | Dark`), change the port, or stop the relay.
+2. Start prompting your AI right away — **no channel ID copy-paste needed** when one Figma file is open.
+3. **Working across multiple files?** Ask your AI to list your open Figma files (`list_channels`) and pick or switch between them by name.
 
 ✅ Ready to design with AI!
 
@@ -155,24 +155,24 @@ For other tools (Claude Code, Windsurf, VS Code + GitHub Copilot, Cline, Roo Cod
 
 ![AI Talk to Figma Relay Status Dashboard](images/relay-status-dashboard.jpg)
 
-Open **`http://localhost:3055/status`** in your browser for a Figma UI3–styled live dashboard featuring:
-- Connected Figma files with **live PNG file thumbnails** (auto-refreshed on page switch, only sent for browsers — default JSON stays minimal)
-- **AI agent brand icons** for every connected session
-- Real-time queue/traffic inspector, Dark/Light theme toggle, and a **Stop Relay** button
-- Minimal raw JSON available at `http://localhost:3055/status?format=json`
+Open **`http://localhost:3055/status`** in your browser to keep an eye on everything in one Figma-style view:
+- See all open Figma files with live visual previews
+- See which AI assistants are connected to each file at a glance
+- Monitor live activity and stop the relay in one click (with Dark/Light mode)
+- Raw JSON still available at `http://localhost:3055/status?format=json`
 
 ## Subsequent work sessions
 
-In day-to-day work, just open Figma + the plugin and start prompting your AI:
+Just open Figma + the plugin and start prompting your AI — everything reconnects automatically:
 
-1. **Auto-Relay** starts the relay automatically on `:3055` (with the tray icon on Windows, headless on macOS/Linux).
-2. **Auto-Join** connects automatically when 1 Figma file is open (or use `list_channels` / `join_channel` when multiple files are open).
-3. **Stop anytime** with `bun run socket:stop`, right-clicking the tray icon → **Quit (Stop Relay)**, or clicking **Stop Relay** in `http://localhost:3055/status`.
+1. Your AI starts the background relay when needed (with a tray icon on Windows, quietly in the background on macOS/Linux).
+2. With one Figma file open, your AI connects to it automatically. With multiple files open, just tell it which file to work on.
+3. Stop anytime from the tray menu, the plugin's Settings, the dashboard, or `bun run socket:stop`.
 
 ## 💻 Platform support
 
-- **Windows:** Fully tested (includes auto-launched System Tray monitor).
-- **macOS & Linux:** Supported via Bun and Bash (`./launcher/relay.sh`, macOS `Talk to Figma Relay.command`, Linux `create-linux-shortcut.sh`; `.gitattributes` enforces LF line endings for `*.sh` and `*.command`), using headless auto-relay + the browser dashboard at `http://localhost:3055/status`. *(Primarily tested on Windows — issues and feedback from macOS/Linux users are welcome!)*
+- **Windows:** Fully tested, including the automatic System Tray monitor.
+- **macOS & Linux:** Supported with background auto-start, the browser dashboard, and ready-to-use launcher scripts. *(Primarily tested on Windows — feedback from macOS/Linux users is welcome!)*
 
 ## 🤖 Multi-Agent & Parallel execution
 
@@ -201,17 +201,17 @@ If you prefer Docker or need to run the WebSocket server in a team environment, 
 - Auto-layout, advanced typography
 - Local components and team library components
 
-**Batch & performance**
-- Multi-step command pipelines with `$ref` chaining and rollback (`batch_execute`)
-- Declarative nested UI tree creation (`batch_create_tree`), bulk updates, deletes, and cloning (`batch_modify_nodes`, `batch_delete_nodes`, `batch_clone_and_place`)
+**Batch & speed**
+- Build full screens and bulk-edit, clone, or delete hundreds of layers in a single step — dramatically faster than one-by-one edits
+- Chain dependent actions together with automatic rollback if anything fails
 
-**Figma Motion**
-- Built-in and custom animation styles, keyframe tracks, and timeline duration control
-- Physical-to-normalized spring physics and staggered child animations
+**Motion & animation**
+- Animate layers with built-in or reusable custom styles, keyframes, and timeline timing
+- Create natural spring physics and staggered entrance animations across child layers
 
-**Code & design specs**
-- Bidirectional JSX ↔ Figma creation and React + Tailwind + Motion / CSS extraction
-- Canvas code blocks, Markdown specs, Dev Mode resources, annotation categories, and visual spec cards
+**Code & design handoff**
+- Turn JSX directly into native Figma layers, or export designs as React, Tailwind, and CSS
+- Add code blocks, Markdown specs, Dev Mode links, and visual spec cards right beside your designs
 
 See [complete command list](COMMANDS.md).
 

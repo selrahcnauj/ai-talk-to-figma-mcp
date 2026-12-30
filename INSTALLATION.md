@@ -38,30 +38,29 @@ bun run build
 
 ### Auto-Relay (Automatic — Default)
 
-Once your AI client is configured (Step 3), you do **not** need to start the relay manually:
-- On **AI client startup** or the **first Figma tool call**, the MCP server checks `http://localhost:3055/status` and starts the relay automatically if it isn't running.
-- On **Windows**, it automatically spawns the hidden System Tray controller (`launcher/talk-to-figma-tray.ps1`).
-- On **macOS / Linux**, it starts `dist/socket.js` headless in the background with a 5-minute idle auto-shutdown.
+Once your AI client is configured (Step 3), you don't need to start the relay manually — it turns on automatically when your AI connects:
+- **Windows:** opens a small System Tray icon so you can see status or stop it anytime.
+- **macOS / Linux:** runs quietly in the background and automatically turns off after 5 minutes of inactivity.
 
 | Env variable | Default | Purpose |
 |--------------|---------|---------|
-| `FIGMA_MCP_AUTO_RELAY` | `true` | Set to `false` to disable auto-spawning the relay. |
-| `FIGMA_MCP_TRAY` | `true` *(Windows)* | Set to `false` to run headless without the Windows tray icon. |
+| `FIGMA_MCP_AUTO_RELAY` | `true` | Set to `false` to disable automatic startup. |
+| `FIGMA_MCP_TRAY` | `true` *(Windows)* | Set to `false` to run silently without the Windows tray icon. |
 | `FIGMA_MCP_RELAY_IDLE_MS` | `300000` headless / `0` tray | Auto-shutdown idle timeout in milliseconds (`0` disables). |
 
 ### Manual Start / Stop (Optional)
 
 - **Windows System Tray Shortcut:** Run `powershell -ExecutionPolicy Bypass -File .\launcher\create-shortcut.ps1` once, then double-click `Talk to Figma Relay.lnk`. See [launcher/README.md](launcher/README.md).
 - **macOS / Linux / Git Bash:** Use `./launcher/relay.sh {start|stop|restart|status|open|logs}`, double-click `launcher/Talk to Figma Relay.command` on macOS, or run `bash ./launcher/create-linux-shortcut.sh` on Linux for an app-menu shortcut.
-- **Stop relay anytime:** Run `bun run socket:stop`, right-click the tray icon → **Quit (Stop Relay)**, click **Stop Relay** in the Figma plugin's Settings, or click **Stop Relay** in the browser dashboard.
+- **Stop relay anytime:** Use `bun run socket:stop`, right-click the tray icon → **Quit (Stop Relay)**, click **Stop Relay** in the Figma plugin's Settings, or click **Stop Relay** in the browser dashboard.
 
 ### Live Status Dashboard
 
 ![AI Talk to Figma Relay Status Dashboard](images/relay-status-dashboard.jpg)
 
-Open **`http://localhost:3055/status`** in a browser for the Figma UI3–styled dashboard (live file thumbnails, AI agent brand icons, queue/traffic inspector, Dark/Light toggle, and Stop Relay). API/CLI callers and `http://localhost:3055/status?format=json` continue receiving minimal JSON.
+Open **`http://localhost:3055/status`** in your browser to see open Figma files with live visual previews, which AI assistants are connected to each file, live activity stats, Dark/Light mode, and a one-click **Stop Relay** button. Raw JSON is available at `http://localhost:3055/status?format=json`.
 
-> **Platform support:** Primarily tested on Windows. macOS and Linux are supported via Bun/Bash (`.gitattributes` enforces LF line endings for `*.sh` and `*.command`) and use headless auto-relay + the browser dashboard.
+> **Platform support:** Primarily tested on Windows. macOS and Linux are supported with automatic background startup, the browser dashboard, and ready-to-use launcher scripts.
 
 ---
 
