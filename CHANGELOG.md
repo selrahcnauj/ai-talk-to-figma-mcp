@@ -7,6 +7,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-30
+
+### Added
+- **Batch & Speed Tools**: Build full screens and bulk-edit, clone, or delete hundreds of layers in a single step (`batch_execute`, `batch_create_tree`, `batch_modify_nodes`, `batch_delete_nodes`, `batch_clone_and_place`), with rollback support if anything fails.
+- **Figma Motion & Animation Tools**: 13 new tools for built-in and custom animation styles, keyframe tracks, timeline duration, spring physics, and staggered animations across child layers.
+- **Code & Design Handoff Tools**: 10 new tools to convert JSX into native Figma layers, export designs as React/Tailwind/CSS, create canvas code blocks, manage Dev Mode links, and attach Markdown specs & visual spec cards.
+- **Configurable Tool Profiles**: Control loaded tool groups with `FIGMA_MCP_PROFILE` (`full`, `design`, `slim`) or `FIGMA_MCP_TOOL_GROUPS` to reduce context/token usage.
+- **Automatic Relay & Auto-Join**: The relay starts automatically whenever you use your AI (opening the System Tray monitor on Windows, running quietly with idle auto-shutdown on macOS/Linux) and connects automatically when one Figma file is open. Added `list_channels` to list and switch between multiple open Figma files by name.
+- **Live Status Dashboard**: Figma-style dashboard at `http://localhost:3055/status` showing open Figma files with live visual previews, connected AI assistants, live activity stats, Dark/Light mode, and one-click Stop Relay (minimal JSON available at `?format=json`).
+- **One-Command Setup CLI & Cross-Platform Launchers**: Interactive `bun run setup:mcp` installer for Claude Desktop, Cursor, Antigravity, Antigravity CLI, Windsurf, and VS Code, plus launcher scripts in `launcher/` for Windows, macOS, and Linux.
+
+### Changed
+- **Redesigned Plugin UI (`AI Talk to Figma`)**: Compact Figma UI3–style inspector panel with a clickable Live status pill, token usage view, and inline Settings (port, Auto/Light/Dark theme, Open Dashboard, and Stop Relay).
+- **Clean Channel Switching**: Automatically removes stale/ghost channels when switching files or regenerating a channel ID.
+
 ## [1.0.0] - 2026-04-18
 
 ### Added
