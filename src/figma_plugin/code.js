@@ -62,7 +62,7 @@ function sendProgressUpdate(commandId, commandType, status, progress, totalItems
   return update;
 }
 
-// Helper: capture a compact PNG thumbnail (360px wide) for the relay status dashboard
+// Helper: capture a compact JPG thumbnail (320px wide) for the relay status dashboard
 async function captureFileThumbnailBase64() {
   try {
     var targetNode = null;
@@ -81,8 +81,8 @@ async function captureFileThumbnailBase64() {
       return null;
     }
     var bytes = await targetNode.exportAsync({
-      format: "PNG",
-      constraint: { type: "WIDTH", value: 360 },
+      format: "JPG",
+      constraint: { type: "WIDTH", value: 320 },
     });
     if (!bytes || bytes.length === 0) return null;
     return figma.base64Encode(bytes);
@@ -94,9 +94,11 @@ async function captureFileThumbnailBase64() {
 // Show UI
 figma.showUI(__html__, { width: 300, height: 216, themeColors: true });
 
-// Refresh dashboard thumbnail automatically when switching pages (debounced)
+// Refresh dashboard thumbnail automatically when switching pages (only after dashboard requests one)
+var _thumbnailRequested = false;
 var _thumbDebounceTimer = null;
 figma.on("currentpagechange", function () {
+  if (!_thumbnailRequested) return;
   if (_thumbDebounceTimer) clearTimeout(_thumbDebounceTimer);
   _thumbDebounceTimer = setTimeout(async function () {
     _thumbDebounceTimer = null;
@@ -152,6 +154,7 @@ figma.ui.onmessage = async (msg) => {
       break;
     }
     case "request-thumbnail": {
+      _thumbnailRequested = true;
       const thumbB64 = await captureFileThumbnailBase64();
       figma.ui.postMessage({
         type: "file-thumbnail",

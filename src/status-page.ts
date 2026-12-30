@@ -12,6 +12,9 @@ export function renderStatusPage(port: number): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Talk to Figma Relay · :${safePort}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --canvas: #1e1e1e;
@@ -45,7 +48,7 @@ export function renderStatusPage(port: number): string {
       --radius-control: 6px;
       --radius-sm: 4px;
       --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
 
     html[data-theme="light"] {
@@ -72,6 +75,8 @@ export function renderStatusPage(port: number): string {
     }
 
     * { box-sizing: border-box; }
+
+    button, input, select, textarea { font-family: inherit; }
 
     html, body {
       margin: 0;
@@ -1578,10 +1583,19 @@ export function renderStatusPage(port: number): string {
 
       function schedulePolling() {
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-        if (autoRefresh && !stopped) {
+        if (autoRefresh && !stopped && !document.hidden) {
           pollTimer = setInterval(fetchStatus, 2000);
         }
       }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        } else if (autoRefresh && !stopped) {
+          fetchStatus();
+          schedulePolling();
+        }
+      });
 
       el("btn-auto-refresh").addEventListener("click", () => {
         autoRefresh = !autoRefresh;
