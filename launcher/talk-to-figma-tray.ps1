@@ -39,6 +39,8 @@ $RepoDir = Split-Path -Parent $LauncherDir
 $LogFile = Join-Path $LauncherDir "talk-to-figma-relay.log"
 $ErrFile = Join-Path $LauncherDir "talk-to-figma-relay.err.log"
 $StatusUrl = "http://localhost:$Port/status"
+$StatusApiUrl = "http://localhost:$Port/status?format=json&ui=1"
+$script:UpdateReleaseUrl = $null
 
 $script:RelayProcess = $null
 $script:ExternalRelayDetected = $false
@@ -77,9 +79,30 @@ function New-StatusIcon {
     return $icon
 }
 
+function New-StatusDotBitmap {
+    param([string]$HexColor)
+
+    $bmp = New-Object System.Drawing.Bitmap(16, 16)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.Clear([System.Drawing.Color]::Transparent)
+
+    $fillColor = [System.Drawing.ColorTranslator]::FromHtml($HexColor)
+    $dotBrush = New-Object System.Drawing.SolidBrush($fillColor)
+    $g.FillEllipse($dotBrush, 3, 3, 10, 10)
+
+    $dotBrush.Dispose()
+    $g.Dispose()
+    return $bmp
+}
+
 $IconLive = New-StatusIcon "#14AE5C"
 $IconStarting = New-StatusIcon "#F2994A"
 $IconStopped = New-StatusIcon "#F24822"
+
+$DotLive = New-StatusDotBitmap "#14AE5C"
+$DotStarting = New-StatusDotBitmap "#F2994A"
+$DotStopped = New-StatusDotBitmap "#F24822"
 
 function Set-TrayTooltip {
     param([System.Windows.Forms.NotifyIcon]$IconObj, [string]$Text)
@@ -92,7 +115,7 @@ function Set-TrayTooltip {
 
 function Get-RelayStatus {
     try {
-        return Invoke-RestMethod -Uri $StatusUrl -TimeoutSec 1 -ErrorAction Stop
+        return Invoke-RestMethod -Uri $StatusApiUrl -TimeoutSec 1 -ErrorAction Stop
     } catch {
         return $null
     }
@@ -114,6 +137,7 @@ function Start-Relay {
     if (-not $bunPath) {
         $notifyIcon.Icon = $IconStopped
         Set-TrayTooltip $notifyIcon "Talk to Figma: bun.exe not found"
+        $statusItem.Image = $DotStopped
         $statusItem.Text = "Error: bun.exe not found in PATH"
         return
     }
@@ -179,7 +203,7 @@ function Refresh-TrayState {
                 }
             }
         }
-        $uniqueNames = $agentNames | Select-Object -Unique
+        $uniqueNames = @($agentNames | Select-Object -Unique)
         if ($agents -eq 0) {
             $agentLabel = "0 sessions"
         } elseif ($agents -eq 1 -and $uniqueNames.Count -ge 1) {
@@ -191,14 +215,26 @@ function Refresh-TrayState {
         }
         $notifyIcon.Icon = $IconLive
         Set-TrayTooltip $notifyIcon "Talk to Figma :$Port - $plugins plugin, $agentLabel"
+        $statusItem.Image = $DotLive
         $statusItem.Text = "Live on :$Port · $plugins plugin · $agentLabel · Q:$queued"
+        $versionItem.Text = if ($status.version) { "Version v$($status.version)" } else { "Version —" }
+
+        if ($status.update -and $status.update.hasUpdate -and $status.update.latestVersion -and $status.update.releaseUrl) {
+            $script:UpdateReleaseUrl = [string]$status.update.releaseUrl
+            $updateMenuItem.Text = "Update available ($($status.update.latestVersion))"
+            $updateMenuItem.Visible = $true
+        } else {
+            $updateMenuItem.Visible = $false
+        }
     } elseif ($script:RelayProcess -and -not $script:RelayProcess.HasExited) {
         $notifyIcon.Icon = $IconStarting
         Set-TrayTooltip $notifyIcon "Talk to Figma :$Port - Starting..."
+        $statusItem.Image = $DotStarting
         $statusItem.Text = "Starting relay on :$Port..."
     } else {
         $notifyIcon.Icon = $IconStopped
         Set-TrayTooltip $notifyIcon "Talk to Figma :$Port - Stopped"
+        $statusItem.Image = $DotStopped
         $statusItem.Text = "Relay stopped (check log)"
     }
 }
@@ -207,11 +243,27 @@ function Refresh-TrayState {
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
 $statusItem = New-Object System.Windows.Forms.ToolStripMenuItem("Starting relay on :$Port...")
-$statusItem.Enabled = $false
+$statusItem.Enabled = $true
+$statusItem.Font = New-Object System.Drawing.Font($statusItem.Font, [System.Drawing.FontStyle]::Bold)
+$statusItem.Image = $DotStarting
+$statusItem.Add_Click({
+    Start-Process $StatusUrl
+})
+
+$versionItem = New-Object System.Windows.Forms.ToolStripMenuItem("Version —")
+$versionItem.Enabled = $false
 
 $openStatusItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open Status Page")
 $openStatusItem.Add_Click({
     Start-Process $StatusUrl
+})
+
+$updateMenuItem = New-Object System.Windows.Forms.ToolStripMenuItem("Update available")
+$updateMenuItem.Visible = $false
+$updateMenuItem.Add_Click({
+    if ($script:UpdateReleaseUrl) {
+        Start-Process $script:UpdateReleaseUrl
+    }
 })
 
 $openLogItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open Relay Log")
@@ -224,6 +276,7 @@ $openLogItem.Add_Click({
 $restartItem = New-Object System.Windows.Forms.ToolStripMenuItem("Restart Relay")
 $restartItem.Add_Click({
     $notifyIcon.Icon = $IconStarting
+    $statusItem.Image = $DotStarting
     $statusItem.Text = "Restarting relay..."
     Stop-Relay
     Start-Sleep -Milliseconds 250
@@ -240,10 +293,15 @@ $quitItem.Add_Click({
     $IconLive.Dispose()
     $IconStarting.Dispose()
     $IconStopped.Dispose()
+    $DotLive.Dispose()
+    $DotStarting.Dispose()
+    $DotStopped.Dispose()
     [System.Windows.Forms.Application]::Exit()
 })
 
 [void]$menu.Items.Add($statusItem)
+[void]$menu.Items.Add($versionItem)
+[void]$menu.Items.Add($updateMenuItem)
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add($openStatusItem)
 [void]$menu.Items.Add($openLogItem)
