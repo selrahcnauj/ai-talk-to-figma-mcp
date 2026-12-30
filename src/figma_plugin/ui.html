@@ -3,6 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <title>AI Talk to Figma</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style>
       :root {
         --bg: var(--figma-color-bg, #2c2c2c);
@@ -67,13 +70,20 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 11px;
         line-height: 1.35;
         background: var(--bg);
         color: var(--text);
         -webkit-font-smoothing: antialiased;
         user-select: none;
+      }
+
+      button,
+      input,
+      select,
+      textarea {
+        font-family: inherit;
       }
 
       .mcp-shell {
@@ -417,10 +427,9 @@
       }
 
       /* ── Inline Port Settings ────────────────────────────────────────── */
-      .port-row {
-        display: flex;
-        align-items: center;
-        gap: 6px;
+      .port-seg-btn {
+        padding: 0 6px;
+        font-variant-numeric: tabular-nums;
       }
 
       .settings-theme-row {
@@ -457,29 +466,6 @@
       .btn-danger-ghost:hover {
         background: var(--status-err-bg);
         border-color: var(--status-err);
-      }
-
-      .port-input {
-        flex: 1;
-        height: 28px;
-        padding: 0 8px;
-        border-radius: 5px;
-        border: 1px solid transparent;
-        background: var(--bg-secondary);
-        color: var(--text);
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 12px;
-        font-variant-numeric: tabular-nums;
-        min-width: 0;
-      }
-
-      .port-input:hover {
-        border-color: var(--border-strong);
-      }
-
-      .port-input:focus {
-        border-color: var(--brand);
-        outline: none;
       }
 
       /* ── Row 3: Activity & Footer Action ─────────────────────────────── */
@@ -1131,9 +1117,15 @@
             </button>
           </div>
 
-          <div class="port-row">
-            <input id="input-port" class="port-input" type="number" min="1024" max="65535" value="3055" aria-label="Relay server port" />
-            <button id="btn-save-port" class="btn btn-primary" type="button">Save</button>
+          <div class="settings-theme-row">
+            <span class="settings-theme-label">Port</span>
+            <div id="port-seg" class="stats-seg" role="group" aria-label="Relay server port">
+              <button class="stats-seg-btn port-seg-btn is-active" type="button" data-port="3055" aria-pressed="true" title="Default port">3055</button>
+              <button class="stats-seg-btn port-seg-btn" type="button" data-port="3056" aria-pressed="false">3056</button>
+              <button class="stats-seg-btn port-seg-btn" type="button" data-port="3057" aria-pressed="false">3057</button>
+              <button class="stats-seg-btn port-seg-btn" type="button" data-port="3058" aria-pressed="false">3058</button>
+              <button class="stats-seg-btn port-seg-btn" type="button" data-port="3059" aria-pressed="false">3059</button>
+            </div>
           </div>
 
           <div class="settings-theme-row">
@@ -1173,6 +1165,7 @@
     </div>
 
     <script>
+      const ALLOWED_PORTS = [3055, 3056, 3057, 3058, 3059];
       const DEBUG_LOGS = false;
       const debugLog = (...args) => {
         if (DEBUG_LOGS) console.log(...args);
@@ -1252,8 +1245,8 @@
             channelText: document.getElementById("channel-text"),
             btnCopy: document.getElementById("btn-copy"),
             telemetryLine: document.getElementById("telemetry-line"),
-            inputPort: document.getElementById("input-port"),
-            btnSavePort: document.getElementById("btn-save-port"),
+            portSeg: document.getElementById("port-seg"),
+            portButtons: Array.from(document.querySelectorAll("#port-seg [data-port]")),
             idleIndicator: document.getElementById("idle-indicator"),
             progressContainer: document.getElementById("progress-container"),
             progressBar: document.getElementById("progress-bar"),
@@ -1314,10 +1307,8 @@
 
           this.ui.btnSettings.addEventListener("click", () => this.toggleSettings());
           this.ui.btnCloseSettings.addEventListener("click", () => this.toggleSettings(false));
-          this.ui.btnSavePort.addEventListener("click", () => this.savePortSettings());
-          this.ui.inputPort.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") this.savePortSettings();
-            if (e.key === "Escape") this.toggleSettings(false);
+          this.ui.portButtons.forEach((btn) => {
+            btn.addEventListener("click", () => this.selectPort(Number(btn.dataset.port)));
           });
 
           this.ui.btnThemeAuto.addEventListener("click", () => this.setTheme("auto"));
@@ -1415,9 +1406,7 @@
           this.syncWindowHeight();
 
           if (this.state.activeCardView === "settings") {
-            this.ui.inputPort.value = String(this.state.serverPort);
-            this.ui.inputPort.focus();
-            this.ui.inputPort.select();
+            this.renderPortSelection(this.state.serverPort);
           } else if (this.state.activeCardView === "stats") {
             this.renderStats();
           }
@@ -1663,19 +1652,23 @@
           }
         }
 
-        savePortSettings() {
-          const parsed = Number(this.ui.inputPort.value);
-          if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
-            this.ui.inputPort.focus();
-            return;
-          }
+        renderPortSelection(port) {
+          this.ui.portButtons.forEach((btn) => {
+            const active = Number(btn.dataset.port) === port;
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-pressed", String(active));
+          });
+        }
+
+        selectPort(parsed) {
+          if (!ALLOWED_PORTS.includes(parsed)) return;
           const portChanged = parsed !== this.state.serverPort;
           this.state.serverPort = parsed;
+          this.renderPortSelection(parsed);
           parent.postMessage(
             { pluginMessage: { type: "update-settings", serverPort: parsed } },
             "*"
           );
-          this.toggleSettings(false);
           if (portChanged || !this.state.connected) {
             if (this.state.socket) {
               this.state.manualDisconnect = true;
@@ -1847,6 +1840,11 @@
                 const data = JSON.parse(event.data);
                 debugLog("Received message:", data);
 
+                if (data.type === "request_thumbnail") {
+                  parent.postMessage({ pluginMessage: { type: "request-thumbnail" } }, "*");
+                  return;
+                }
+
                 if (data.type === "update_available") {
                   this.state.updateInfo = data;
                   if (data.latestVersion && data.releaseUrl) {
@@ -1874,7 +1872,6 @@
                     this.state.channel = data.channel || this.state.channel;
                     this.updateConnectionUI("connected", "Live");
                     this.renderTelemetry();
-                    parent.postMessage({ pluginMessage: { type: "request-thumbnail" } }, "*");
 
                     parent.postMessage(
                       {
@@ -2101,10 +2098,11 @@
                 this.ui.channelLabel.title = `Document: ${this.state.documentName}`;
               }
               const s = message.settings || {};
-              const savedPort = s.serverPort ? Number(s.serverPort) : 3055;
+              const rawPort = s.serverPort ? Number(s.serverPort) : 3055;
+              const savedPort = ALLOWED_PORTS.includes(rawPort) ? rawPort : 3055;
               const prevPort = this.state.serverPort;
               this.state.serverPort = savedPort;
-              this.ui.inputPort.value = String(savedPort);
+              this.renderPortSelection(savedPort);
               if (s.theme) this.applyTheme(s.theme);
               if (typeof s.collapsed === "boolean") this.setCollapsed(s.collapsed, false);
               this.renderTelemetry();

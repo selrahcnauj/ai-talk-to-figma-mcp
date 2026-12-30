@@ -11,11 +11,21 @@
   "permissions": ["teamlibrary"],
   "networkAccess": {
     "allowedDomains": [
-      "https://google.com"
+      "https://google.com",
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com"
     ],
     "devAllowedDomains": [
       "http://localhost:3055",
-      "ws://localhost:3055"
+      "ws://localhost:3055",
+      "http://localhost:3056",
+      "ws://localhost:3056",
+      "http://localhost:3057",
+      "ws://localhost:3057",
+      "http://localhost:3058",
+      "ws://localhost:3058",
+      "http://localhost:3059",
+      "ws://localhost:3059"
     ]
   },
   "documentAccess": "dynamic-page",

@@ -160,6 +160,23 @@ function getChannelThumbnail(channelName: string): { bytes: Uint8Array; updatedA
   return null;
 }
 
+function requestChannelThumbnailIfNeeded(channelName: string): void {
+  const clients = channels.get(channelName);
+  if (!clients) return;
+  const now = Date.now();
+  for (const client of clients) {
+    if (!pluginClients.has(client) || client.data?.thumbnailBytes) continue;
+    const lastRequested = Number(client.data?.thumbnailRequestedAt) || 0;
+    if (now - lastRequested < 15_000) continue;
+    client.data.thumbnailRequestedAt = now;
+    try {
+      client.send(JSON.stringify({ type: "request_thumbnail", channel: channelName }));
+    } catch {
+      // Ignore send errors on closing sockets
+    }
+  }
+}
+
 function broadcastChannelPresence(channelName: string): void {
   const clients = channels.get(channelName);
   if (!clients) return;
@@ -779,10 +796,12 @@ const server = Bun.serve({
       if (!thumb) {
         return new Response("Thumbnail not found", { status: 404 });
       }
+      const isJpeg =
+        thumb.bytes.length >= 2 && thumb.bytes[0] === 0xff && thumb.bytes[1] === 0xd8;
       return new Response(thumb.bytes, {
         status: 200,
         headers: {
-          "Content-Type": "image/png",
+          "Content-Type": isJpeg ? "image/jpeg" : "image/png",
           "Cache-Control": "public, max-age=60",
           "Access-Control-Allow-Origin": "*",
         },
@@ -818,6 +837,9 @@ const server = Bun.serve({
             const agents = getChannelAgents(name);
             const docName = getChannelDocumentName(name);
             const thumb = includeUiMeta ? getChannelThumbnail(name) : null;
+            if (includeUiMeta && !thumb) {
+              requestChannelThumbnailIfNeeded(name);
+            }
             return {
               channel: name,
               ...(docName ? { documentName: docName } : {}),
