@@ -131,6 +131,7 @@ figma.ui.onmessage = async (msg) => {
       figma.ui.postMessage({
         type: "settings-loaded",
         documentName: (figma.root && figma.root.name) ? figma.root.name : "",
+        editorType: typeof figma.editorType === "string" ? figma.editorType : "figma",
         settings: {
           serverPort: state.serverPort,
           theme: state.theme,

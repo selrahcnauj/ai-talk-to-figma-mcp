@@ -160,6 +160,28 @@ function getChannelThumbnail(channelName: string): { bytes: Uint8Array; updatedA
   return null;
 }
 
+function getChannelTokenStats(channelName: string): Record<string, any> | null {
+  const clients = channels.get(channelName);
+  if (!clients) return null;
+  for (const client of clients) {
+    if (pluginClients.has(client) && client.data?.tokenStats) {
+      return client.data.tokenStats as Record<string, any>;
+    }
+  }
+  return null;
+}
+
+function getChannelEditorType(channelName: string): string | undefined {
+  const clients = channels.get(channelName);
+  if (!clients) return undefined;
+  for (const client of clients) {
+    if (pluginClients.has(client) && typeof client.data?.editorType === "string" && client.data.editorType) {
+      return client.data.editorType;
+    }
+  }
+  return undefined;
+}
+
 function requestChannelThumbnailIfNeeded(channelName: string): void {
   const clients = channels.get(channelName);
   if (!clients) return;
@@ -837,6 +859,8 @@ const server = Bun.serve({
             const agents = getChannelAgents(name);
             const docName = getChannelDocumentName(name);
             const thumb = includeUiMeta ? getChannelThumbnail(name) : null;
+            const tokenStats = includeUiMeta ? getChannelTokenStats(name) : null;
+            const editorType = includeUiMeta ? getChannelEditorType(name) : undefined;
             if (includeUiMeta && !thumb) {
               requestChannelThumbnailIfNeeded(name);
             }
@@ -852,6 +876,8 @@ const server = Bun.serve({
                 ? {
                     hasThumbnail: Boolean(thumb),
                     ...(thumb ? { thumbnailUpdatedAt: thumb.updatedAt } : {}),
+                    ...(editorType ? { editorType } : {}),
+                    ...(tokenStats ? { tokenStats } : {}),
                   }
                 : {}),
             };
@@ -911,6 +937,51 @@ const server = Bun.serve({
           }
           if (typeof data.documentName === "string" && data.documentName.trim()) {
             ws.data.documentName = data.documentName.trim();
+          }
+          if (typeof data.editorType === "string" && data.editorType.trim()) {
+            ws.data.editorType = data.editorType.trim().toLowerCase().slice(0, 24);
+          }
+          if (data.tokenStats && typeof data.tokenStats === "object") {
+            const raw = data.tokenStats;
+            const toNum = (v: unknown) => {
+              const n = Number(v);
+              return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+            };
+            const topCommands = Array.isArray(raw.topCommands)
+              ? raw.topCommands.slice(0, 15).map((item: any) => ({
+                  name: String(item?.name || "unknown").slice(0, 80),
+                  count: toNum(item?.count),
+                  inTokens: toNum(item?.inTokens),
+                  outTokens: toNum(item?.outTokens),
+                  totalTokens: toNum(item?.totalTokens),
+                  avgMs: toNum(item?.avgMs),
+                  images: toNum(item?.images),
+                }))
+              : [];
+            const agents = Array.isArray(raw.agents)
+              ? raw.agents.slice(0, 15).map((item: any) => ({
+                  id: String(item?.id || "generic").slice(0, 40),
+                  name: String(item?.name || "MCP Agent").slice(0, 60),
+                  count: toNum(item?.count),
+                  inTokens: toNum(item?.inTokens),
+                  outTokens: toNum(item?.outTokens),
+                  totalTokens: toNum(item?.totalTokens),
+                  avgMs: toNum(item?.avgMs),
+                  images: toNum(item?.images),
+                }))
+              : [];
+            ws.data.tokenStats = {
+              commandCount: toNum(raw.commandCount),
+              totalInTokens: toNum(raw.totalInTokens),
+              totalOutTokens: toNum(raw.totalOutTokens),
+              totalImages: toNum(raw.totalImages),
+              lastCommandLabel:
+                typeof raw.lastCommandLabel === "string"
+                  ? raw.lastCommandLabel.slice(0, 120)
+                  : null,
+              topCommands,
+              agents,
+            };
           }
           if (
             typeof data.thumbnailBase64 === "string" &&
@@ -994,6 +1065,9 @@ const server = Bun.serve({
             pluginClients.add(ws);
             if (typeof data.documentName === "string" && data.documentName.trim()) {
               ws.data.documentName = data.documentName.trim();
+            }
+            if (typeof data.editorType === "string" && data.editorType.trim()) {
+              ws.data.editorType = data.editorType.trim().toLowerCase().slice(0, 24);
             }
             logger.info(`Client ${clientId} classified as Figma plugin${ws.data.documentName ? ` (${ws.data.documentName})` : ""} on join`);
           } else if (data.role === "agent" || data.agent) {

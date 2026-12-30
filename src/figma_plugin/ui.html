@@ -1194,11 +1194,13 @@
             lastCommandLabel: null,
             channel: null,
             documentName: null,
+            editorType: "figma",
             manualDisconnect: false,
             reconnectAttempts: 0,
             reconnectTimer: null,
             copyResetTimer: null,
             progressHideTimer: null,
+            statsSyncTimer: null,
             activeCardView: "channel",
             collapsed: false,
             settingsLoaded: false,
@@ -1474,6 +1476,75 @@
           this.state.lastCommandLabel = null;
           this.renderStats();
           this.renderTelemetry();
+          this.scheduleStatsSync(true);
+        }
+
+        buildTokenStatsSnapshot() {
+          const topCommands = Array.from(this.state.commandStats.entries())
+            .sort((a, b) => b[1].totalTokens - a[1].totalTokens)
+            .slice(0, 10)
+            .map(([name, e]) => ({
+              name,
+              count: e.count,
+              inTokens: e.inTokens,
+              outTokens: e.outTokens,
+              totalTokens: e.totalTokens,
+              avgMs: Math.round(e.totalMs / Math.max(1, e.count)),
+              images: e.images || 0,
+            }));
+
+          const agents = Array.from(this.state.agentStats.values())
+            .sort((a, b) => b.totalTokens - a.totalTokens)
+            .slice(0, 10)
+            .map((a) => ({
+              id: a.id || "generic",
+              name: a.name || "MCP Agent",
+              count: a.count,
+              inTokens: a.inTokens,
+              outTokens: a.outTokens,
+              totalTokens: a.totalTokens,
+              avgMs: Math.round(a.totalMs / Math.max(1, a.count)),
+              images: a.images || 0,
+            }));
+
+          return {
+            commandCount: this.state.commandCount,
+            totalInTokens: this.state.totalInTokens,
+            totalOutTokens: this.state.totalOutTokens,
+            totalImages: this.state.totalImages,
+            lastCommandLabel: this.state.lastCommandLabel,
+            topCommands,
+            agents,
+          };
+        }
+
+        scheduleStatsSync(immediate = false) {
+          if (this.state.statsSyncTimer) {
+            clearTimeout(this.state.statsSyncTimer);
+            this.state.statsSyncTimer = null;
+          }
+          const send = () => {
+            this.state.statsSyncTimer = null;
+            if (!this.state.connected || !this.state.socket) return;
+            try {
+              this.state.socket.send(
+                JSON.stringify({
+                  type: "plugin_meta",
+                  channel: this.state.channel,
+                  documentName: this.state.documentName || undefined,
+                  editorType: this.state.editorType || "figma",
+                  tokenStats: this.buildTokenStatsSnapshot(),
+                })
+              );
+            } catch (err) {
+              debugLog("Failed to send token stats metadata:", err);
+            }
+          };
+          if (immediate) {
+            send();
+          } else {
+            this.state.statsSyncTimer = setTimeout(send, 250);
+          }
         }
 
         renderStats() {
@@ -1830,6 +1901,7 @@
                   role: "plugin",
                   channel: channelName.trim(),
                   ...(this.state.documentName ? { documentName: this.state.documentName } : {}),
+                  ...(this.state.editorType ? { editorType: this.state.editorType } : {}),
                 })
               );
             };
@@ -1872,6 +1944,9 @@
                     this.state.channel = data.channel || this.state.channel;
                     this.updateConnectionUI("connected", "Live");
                     this.renderTelemetry();
+                    if (this.state.commandCount > 0) {
+                      this.scheduleStatsSync(true);
+                    }
 
                     parent.postMessage(
                       {
@@ -2081,6 +2156,7 @@
             this.state.agentStats.set(agentKey, agPrev);
           }
           this.renderTelemetry();
+          this.scheduleStatsSync();
           if (this.state.activeCardView === "stats") {
             this.renderStats();
           }
@@ -2094,6 +2170,7 @@
             case "settings-loaded": {
               this.state.settingsLoaded = true;
               this.state.documentName = message.documentName || null;
+              this.state.editorType = message.editorType || "figma";
               if (this.ui.channelLabel && this.state.documentName) {
                 this.ui.channelLabel.title = `Document: ${this.state.documentName}`;
               }
@@ -2146,6 +2223,7 @@
                       type: "plugin_meta",
                       channel: this.state.channel,
                       documentName: message.documentName || this.state.documentName || undefined,
+                      editorType: this.state.editorType || "figma",
                       thumbnailBase64: message.thumbnailBase64,
                     })
                   );
